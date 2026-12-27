@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EchoBridge | Speech-Motor AAC &amp; Vocal Bridge</title>
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="description" content="Offline-first AAC communication board with a locked core grid, custom word packs, and switch scanning." />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="icon" href="./icon-192.png" type="image/png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">EB</span>
+      <div>
+        <h1>EchoBridge</h1>
+        <p class="subtitle">Offline-first AAC, AMMT rhythm &amp; DTTC vocal bridge</p>
+      </div>
+    </div>
+    <div class="topbar-controls">
+      <label class="control-pill" title="Current regulation state applied to logged attempts">
+        <span>State</span>
+        <select id="global-arousal" aria-label="Current arousal state"></select>
+      </label>
+      <label class="control-pill" title="Speech model rate">
+        <span>Rate <strong id="rate-readout">0.85x</strong></span>
+        <input id="speech-rate" type="range" min="0.6" max="1.05" step="0.05" value="0.85" />
+      </label>
+      <button id="theme-toggle" class="btn btn-ghost" type="button">Light Mode</button>
+      <button id="contrast-toggle" class="btn btn-ghost" type="button" aria-pressed="false">High Contrast</button>
+      <button id="motion-toggle" class="btn btn-ghost" type="button" aria-pressed="false">Reduce Motion</button>
+      <button id="btn-print-board" class="btn btn-ghost" type="button">Print Backup Board</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="EchoBridge Modes">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="core">1. Core Grid</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="fringe">2. Fringe / Custom Words</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="ammt">3. AMMT Rhythm</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="dttc">4. Echo Bridge</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="log">5. Readiness Log</button>
+  </nav>
+
+  <main class="stage">
+    <!-- TAB 1: MOTOR-PLAN CORE GRID -->
+    <section id="panel-core" class="panel active" role="tabpanel">
+      <div class="phrase-bar" aria-live="polite">
+        <div id="phrase-tokens" class="phrase-tokens">
+          <span class="phrase-placeholder">Tap core words below to speak or build a phrase...</span>
+        </div>
+        <div class="phrase-actions">
+          <button id="btn-speak-phrase" class="btn btn-primary" type="button">Speak Phrase</button>
+          <button id="btn-send-echo" class="btn btn-accent" type="button">Practice in Echo Bridge</button>
+          <button id="btn-backspace" class="btn btn-ghost" type="button">Back</button>
+          <button id="btn-clear-phrase" class="btn btn-ghost" type="button">Clear</button>
+        </div>
+      </div>
+
+      <p class="helper-note">
+        Fixed spatial coordinates lock motor planning. Positions never shift so muscle memory stays automatic.
+      </p>
+
+      <div class="scan-bar" role="group" aria-label="1-switch auto-scan controls">
+        <button id="btn-scan-toggle" class="btn btn-accent" type="button" aria-pressed="false">Start 1-Switch Scan</button>
+        <label class="control-pill">
+          <span>Scan speed</span>
+          <select id="scan-interval" aria-label="Scan interval">
+            <option value="1200">1.2 s</option>
+            <option value="1800" selected>1.8 s</option>
+            <option value="2500">2.5 s</option>
+          </select>
+        </label>
+        <span id="scan-status" class="micro-note" aria-live="polite">Scan off. Arrow keys move between tiles. Space or Enter selects the focused tile.</span>
+      </div>
+
+      <div id="core-grid" class="core-grid" role="grid" aria-label="24-word motor-plan core grid"></div>
+    </section>
+
+    <!-- TAB 2: FRINGE / CUSTOM WORDS (separate from the locked core grid) -->
+    <section id="panel-fringe" class="panel" role="tabpanel">
+      <div class="phrase-bar" aria-live="polite">
+        <p class="helper-note fringe-note">
+          Custom words live here, beside the core grid. Adding, editing, or removing them never moves the 24 locked core positions.
+        </p>
+      </div>
+      <div id="fringe-grid" class="fringe-grid" role="grid" aria-label="Caregiver custom words"></div>
+      <p id="fringe-empty" class="helper-note" hidden>No custom words yet. Add one below or restore the defaults.</p>
+
+      <div class="card fringe-editor">
+        <h2 id="fringe-form-title">Add a Custom Word</h2>
+        <form id="fringe-form" autocomplete="off">
+          <input type="hidden" id="fringe-edit-id" value="" />
+          <div class="form-row">
+            <label>Label
+              <input id="fringe-label" type="text" maxlength="32" required />
+            </label>
+            <label>Icon or emoji (optional)
+              <input id="fringe-icon" type="text" maxlength="16" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label>Spoken phrase (optional)
+              <input id="fringe-spoken" type="text" maxlength="80" />
+            </label>
+            <label>Category color
+              <select id="fringe-color">
+                <option value="fringe">Fringe</option>
+                <option value="people">People</option>
+                <option value="places">Places</option>
+                <option value="food">Food</option>
+                <option value="things">Things</option>
+                <option value="feelings">Feelings</option>
+              </select>
+            </label>
+          </div>
+          <label class="full-label">Optional 2-syllable pitch contour
+            <select id="fringe-contour">
+              <option value="">None</option>
+              <option value="low-high">Low to high</option>
+              <option value="high-low">High to low</option>
+              <option value="level">Level</option>
+            </select>
+          </label>
+          <div class="export-actions">
+            <button id="btn-fringe-save" class="btn btn-primary" type="submit">Save Word</button>
+            <button id="btn-fringe-cancel" class="btn btn-ghost" type="button" hidden>Cancel Edit</button>
+          </div>
+        </form>
+        <div class="export-actions">
+          <button id="btn-fringe-export" class="btn btn-ghost" type="button">Export Custom Words (JSON)</button>
+          <label class="btn btn-ghost file-btn">
+            Import Custom Words (JSON)
+            <input id="file-fringe-import" type="file" accept="application/json,.json" hidden />
+          </label>
+          <button id="btn-fringe-reset" class="btn btn-danger" type="button">Reset to Defaults</button>
+        </div>
+        <ul id="fringe-manage-list" class="fringe-manage-list" aria-label="Manage custom words"></ul>
+      </div>
+    </section>
+
+    <!-- TAB 2: AMMT RHYTHM & INTONATION PAD -->
+    <section id="panel-ammt" class="panel" role="tabpanel">
+      <div class="ammt-layout">
+        <div class="card">
+          <h2>Functional Intonation Phrases</h2>
+          <p class="helper-note">
+            Select a 2-syllable functional target. Two-pitch harmonic tones (G4 High / C4 Low) pair with rhythmic tapping to engage auditory-motor mapping.
+          </p>
+          <div id="ammt-phrase-list" class="ammt-phrase-list"></div>
+        </div>
+
+        <div class="card ammt-stage-card">
+          <div class="ammt-header">
+            <div>
+              <span class="eyebrow">Active AMMT Target</span>
+              <h2 id="ammt-active-title">Water</h2>
+            </div>
+            <label class="control-pill">
+              <span>Tempo <strong id="ammt-bpm-readout">72 BPM</strong></span>
+              <input id="ammt-bpm" type="range" min="54" max="96" step="2" value="72" />
+            </label>
+          </div>
+
+          <div id="ammt-syllable-strip" class="ammt-syllable-strip"></div>
+
+          <div class="ammt-pads">
+            <button id="pad-high" class="drum-pad pad-high" type="button">
+              <span class="pad-pitch">HIGH (G4)</span>
+              <span id="pad-high-syl" class="pad-syl">Wa</span>
+            </button>
+            <button id="pad-low" class="drum-pad pad-low" type="button">
+              <span class="pad-pitch">LOW (C4)</span>
+              <span id="pad-low-syl" class="pad-syl">ter</span>
+            </button>
+          </div>
+
+          <div class="ammt-controls">
+            <button id="btn-ammt-play" class="btn btn-primary" type="button">Play Guided Model</button>
+            <button id="btn-ammt-log-approx" class="btn btn-accent" type="button">Log Approximation</button>
+            <button id="btn-ammt-log-spoken" class="btn btn-success" type="button">Log Spoken</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: DTTC ECHO BRIDGE -->
+    <section id="panel-dttc" class="panel" role="tabpanel">
+      <div class="card dttc-card">
+        <div class="dttc-top">
+          <div>
+            <span class="eyebrow">Dynamic Temporal &amp; Tactile Cueing (DTTC)</span>
+            <h2>Expressive-to-Verbal Echo Bridge</h2>
+          </div>
+          <div class="dttc-target-wrap">
+            <label for="dttc-target-input">Target Word or Phrase</label>
+            <input id="dttc-target-input" type="text" value="Water" maxlength="60" />
+          </div>
+        </div>
+
+        <div id="dttc-stage-buttons" class="stage-selector"></div>
+        <p id="dttc-instruction" class="helper-note"></p>
+
+        <div class="echo-visual">
+          <div id="breath-ring" class="breath-ring" aria-live="polite">
+            <span id="breath-label">Ready</span>
+          </div>
+          <div class="mic-box">
+            <button id="btn-toggle-mic" class="btn btn-ghost" type="button">Enable Visual Voice Wave (Local Only)</button>
+            <div class="meter-track" aria-hidden="true">
+              <div id="mic-meter-fill" class="meter-fill"></div>
+            </div>
+            <p id="mic-status" class="micro-note">
+              Microphone stays strictly in RAM for visual breath/voice feedback. Zero audio is saved or uploaded.
+            </p>
+          </div>
+        </div>
+
+        <div class="dttc-actions">
+          <button id="btn-dttc-run" class="btn btn-primary btn-lg" type="button">Start Echo Prompt</button>
+        </div>
+
+        <div class="outcome-bar">
+          <span>Log Attempt (Zero harsh sounds):</span>
+          <div id="dttc-outcome-buttons" class="outcome-buttons"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: LOCAL-ONLY READINESS & WINDOW LOG -->
+    <section id="panel-log" class="panel" role="tabpanel">
+      <div class="log-grid">
+        <div class="card">
+          <h2>Session Context (On-Device Only)</h2>
+          <p class="helper-note">
+            Track sleep, sensory regulation, and optional medication timing to see objectively when vocal attempts peak versus drop. Stored strictly in browser localStorage.
+          </p>
+          <div class="form-row">
+            <label>
+              Sleep last night (hours)
+              <input id="ctx-sleep" type="number" min="0" max="18" step="0.5" placeholder="e.g. 8.5" />
+            </label>
+            <label>
+              Hours since morning med (optional)
+              <input id="ctx-med" type="number" min="0" max="24" step="0.5" placeholder="e.g. 2.5" />
+            </label>
+          </div>
+          <label class="full-label">
+            Quick observation note (optional)
+            <input id="ctx-note" type="text" maxlength="200" placeholder="e.g. Calm room, echoed 2 syllables clearly" />
+          </label>
+          <div class="export-actions">
+            <button id="btn-export-csv" class="btn btn-primary" type="button">Export CSV for SLP / Clinician</button>
+            <button id="btn-export-json" class="btn btn-ghost" type="button">Backup JSON</button>
+            <label class="btn btn-ghost file-btn">
+              Restore JSON
+              <input id="file-import-json" type="file" accept="application/json" hidden />
+            </label>
+            <button id="btn-clear-logs" class="btn btn-danger" type="button">Clear Local Logs</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Vocalization Rate by State</h2>
+          <div id="stats-summary" class="stats-summary"></div>
+          <div id="stats-bars" class="stats-bars"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Recent Local Attempts</h2>
+        <div class="table-wrap">
+          <table class="log-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Target</th>
+                <th>Mode</th>
+                <th>Outcome</th>
+                <th>State</th>
+                <th>Sleep</th>
+                <th>Med Hr</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody id="log-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="print-board" class="print-board" aria-hidden="true"></div>
+
+  <footer class="footer">
+    <span>100% offline. Zero cloud. Zero telemetry.</span>
+    <span id="toast-area" class="toast" aria-live="polite"></span>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
