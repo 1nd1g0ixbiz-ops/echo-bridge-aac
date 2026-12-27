@@ -1,0 +1,119 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run node tests
+        run: node --test
+
+      - name: Check JavaScript syntax
+        run: |
+          set -euo pipefail
+          node --check sw.js
+          node --check app.js
+          echo "PASS sw.js and app.js syntax"
+
+      - name: Validate manifest and referenced assets
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from "node:fs";
+          import path from "node:path";
+
+          const candidates = ["manifest.webmanifest", "manifest.json"].filter((name) => fs.existsSync(name));
+          if (candidates.length === 0) {
+            console.error("FAIL no manifest.webmanifest or manifest.json");
+            process.exit(1);
+          }
+          let failed = false;
+          for (const name of candidates) {
+            let manifest;
+            try {
+              manifest = JSON.parse(fs.readFileSync(name, "utf8"));
+            } catch (err) {
+              console.error("FAIL " + name + " is not valid JSON");
+              failed = true;
+              continue;
+            }
+            const icons = Array.isArray(manifest.icons) ? manifest.icons : [];
+            if (icons.length === 0) {
+              console.error("FAIL " + name + " lists no icons");
+              failed = true;
+            }
+            const refs = [];
+            for (const icon of icons) {
+              if (icon && typeof icon.src === "string") refs.push(icon.src);
+            }
+            if (typeof manifest.start_url === "string") refs.push(manifest.start_url);
+            for (const ref of refs) {
+              const clean = ref.split("?")[0].split("#")[0];
+              if (/^[a-z]+:/i.test(clean) || clean.startsWith("//")) {
+                console.error("FAIL " + name + " references an external asset");
+                failed = true;
+                continue;
+              }
+              const rel = clean.replace(/^\.\//, "");
+              const target = path.resolve(path.dirname(name), rel);
+              if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+                console.error("FAIL " + name + " missing asset " + clean);
+                failed = true;
+              }
+            }
+            if (!failed) console.log("PASS " + name + " is valid JSON and every referenced icon or asset exists");
+          }
+          if (failed) process.exit(1);
+          JS
+
+      - name: Check offline first, no external CDN tracking or analytics URLs
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from "node:fs";
+          import path from "node:path";
+
+          const exts = new Set([".html", ".js", ".css", ".mjs", ".webmanifest", ".json", ".svg"]);
+          const absoluteUrl = /[a-z][a-z0-9+.-]*:\/\//i;
+          const protocolRelative = /(?:src|href)\s*=\s*["']\/\//i;
+          const cssRemote = /(?:@import|url\()\s*["']?\s*\/\//i;
+
+          function walk(dir) {
+            const out = [];
+            for (const name of fs.readdirSync(dir)) {
+              if (name === ".git" || name === "node_modules") continue;
+              const full = path.join(dir, name);
+              const stat = fs.statSync(full);
+              if (stat.isDirectory()) out.push(...walk(full));
+              else out.push(full);
+            }
+            return out;
+          }
+
+          const fails = [];
+          for (const file of walk(".")) {
+            if (!exts.has(path.extname(file).toLowerCase())) continue;
+            const text = fs.readFileSync(file, "utf8");
+            if (absoluteUrl.test(text) || protocolRelative.test(text) || cssRemote.test(text)) {
+              fails.push(file);
+            }
+          }
+          if (fails.length) {
+            console.error("FAIL external CDN, tracking, or analytics URL");
+            for (const file of fails) console.error(file);
+            process.exit(1);
+          }
+          console.log("PASS zero external CDN, tracking, or analytics URLs in HTML, JS, and CSS");
+          JS
