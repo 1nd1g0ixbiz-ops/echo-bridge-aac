@@ -1,4 +1,4 @@
-const CACHE_NAME = "echobridge-v4";
+const CACHE_NAME = "echobridge-v5";
 const ASSETS = [
   "./",
   "./index.html",
@@ -10,6 +10,7 @@ const ASSETS = [
   "./scan.js",
   "./v2.js",
   "./v3.js",
+  "./v4.js",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",

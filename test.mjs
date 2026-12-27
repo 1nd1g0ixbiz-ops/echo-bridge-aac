@@ -227,7 +227,7 @@ test("print stylesheet hides interactive chrome and lays out a landscape backup 
 
 test("service worker precaches every runtime file and every listed asset exists", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.match(sw, /echobridge-v4/);
+  assert.match(sw, /echobridge-v5/);
   const listed = [...sw.matchAll(/"(\.\/?[^"]*)"/g)].map((m) => m[1]);
   assert.ok(listed.length >= 8);
   for (const asset of listed) {
@@ -438,7 +438,7 @@ test("sentence strip controls join the core 1-switch scan order and the core gri
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
   assert.match(app, /#panel-core \[data-scan='strip'\]/);
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.equal([...html.matchAll(/data-scan="strip"/g)].length, 7);
+  assert.equal([...html.matchAll(/data-scan="strip"/g)].length, 8);
   const stripAt = html.indexOf('class="sentence-strip"');
   const gridAt = html.indexOf('id="core-grid"');
   assert.ok(stripAt > 0 && stripAt < gridAt, "Sentence strip must sit above the core grid");
@@ -513,7 +513,7 @@ test("dwell delay accepts only 0, 200, 400, 700 ms and defaults to instant", () 
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
   assert.match(css, /\.dwell-holding::after/);
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
-  assert.equal([...app.matchAll(/bindDwellTile\(btn, \(\) =>/g)].length, 2, "Core and Fringe tiles use dwell");
+  assert.equal([...app.matchAll(/bindDwellTile\(btn, \(\) =>/g)].length, 3, "Core, Fringe, and custom tiles use dwell");
 });
 
 test("settings backup exports a versioned file and restores it exactly", () => {
@@ -615,11 +615,229 @@ test("practice summary lists deck counts, custom word count, settings, and date 
   assert.match(app, /function buildPrintSummary/);
 });
 
-test("v3 service worker cache is echobridge-v4 and precaches v3.js", () => {
+test("service worker cache is echobridge-v5 and precaches v3.js", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.match(sw, /echobridge-v4/);
+  assert.match(sw, /echobridge-v5/);
   assert.doesNotMatch(sw, /echobridge-v3/);
   assert.match(sw, /"\.\/v3\.js"/);
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   assert.doesNotMatch(html, /<script[^>]+src="(?!\.\/)/);
+});
+
+import {
+  CUSTOM_TILES_KEY,
+  MAX_CUSTOM_TILES,
+  TILE_CATEGORIES,
+  TILE_ACCENTS,
+  TILE_ICONS,
+  TILE_LIMITS,
+  PACE_PRESETS,
+  SLOW_ECHO_RATE,
+  normalizeCustomTile,
+  normalizeCustomTiles,
+  normalizeTileIcon,
+  loadCustomTiles,
+  saveCustomTiles,
+  addCustomTile,
+  updateCustomTile,
+  deleteCustomTile,
+  paceForRate,
+  rateForPace,
+  slowEchoRate,
+  slowEchoText,
+  buildBackupV4,
+  exportBackupV4,
+  parseBackupAny,
+} from "./v4.js";
+
+function v4MemoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, String(v)); },
+  };
+}
+
+test("v4 custom tiles support add, edit, delete with bounded count", () => {
+  assert.equal(MAX_CUSTOM_TILES, 48);
+  let tiles = [];
+  tiles = addCustomTile(tiles, { label: "Juice", spoken: "I want juice", category: "need", icon: TILE_ICONS[0], accent: "amber" });
+  tiles = addCustomTile(tiles, { label: "Grandma" });
+  assert.equal(tiles.length, 2);
+  assert.deepEqual(
+    { label: tiles[0].label, spoken: tiles[0].spoken, category: tiles[0].category, icon: tiles[0].icon, accent: tiles[0].accent },
+    { label: "Juice", spoken: "I want juice", category: "need", icon: TILE_ICONS[0], accent: "amber" }
+  );
+  assert.equal(tiles[1].spoken, "Grandma", "Spoken phrase defaults to the label");
+  assert.equal(tiles[1].category, "my-words");
+  assert.equal(tiles[1].accent, "auto");
+  const id = tiles[0].id;
+  tiles = updateCustomTile(tiles, id, { label: "Apple juice", category: "verb", accent: "green" });
+  assert.equal(tiles[0].id, id);
+  assert.equal(tiles[0].label, "Apple juice");
+  assert.equal(tiles[0].spoken, "I want juice", "Edit keeps fields not in the patch");
+  assert.equal(tiles[0].category, "verb");
+  tiles = deleteCustomTile(tiles, id);
+  assert.deepEqual(tiles.map((t) => t.label), ["Grandma"]);
+  assert.throws(() => deleteCustomTile(tiles, "missing"), /not found/);
+  assert.throws(() => updateCustomTile(tiles, "missing", { label: "x" }), /not found/);
+  assert.throws(() => addCustomTile(tiles, { label: "   " }), /label/);
+
+  let full = [];
+  for (let i = 0; i < MAX_CUSTOM_TILES; i++) full = addCustomTile(full, { label: "Tile " + i });
+  assert.equal(full.length, 48);
+  assert.throws(() => addCustomTile(full, { label: "One too many" }), /limit/);
+
+  assert.ok(TILE_CATEGORIES.some((c) => c.id === "my-words" && c.label === "My Words"));
+  for (const cat of ["pronoun", "verb", "social", "need", "state", "control"]) {
+    assert.ok(TILE_CATEGORIES.some((c) => c.id === cat), "Category matches core category " + cat);
+  }
+  assert.ok(TILE_ACCENTS.length >= 4);
+  assert.ok(TILE_ICONS.length >= 12);
+});
+
+test("v4 custom tiles bound lengths, fall back on unknown category or accent, and persist locally", () => {
+  const long = normalizeCustomTile({
+    label: "L".repeat(100),
+    spoken: "S".repeat(200),
+    category: "unknown",
+    accent: "neon",
+    id: "bad id!",
+  });
+  assert.equal(long.label.length, TILE_LIMITS.label);
+  assert.equal(long.spoken.length, TILE_LIMITS.spoken);
+  assert.equal(long.category, "my-words");
+  assert.equal(long.accent, "auto");
+  assert.match(long.id, /^[A-Za-z0-9_-]+$/);
+
+  const storage = v4MemoryStorage();
+  assert.deepEqual(loadCustomTiles(storage), []);
+  const saved = saveCustomTiles(storage, CUSTOM_TILES_KEY, addCustomTile([], { label: "Park", category: "social" }));
+  assert.deepEqual(loadCustomTiles(storage, CUSTOM_TILES_KEY), saved);
+  storage.setItem(CUSTOM_TILES_KEY, "{not json");
+  assert.deepEqual(loadCustomTiles(storage, CUSTOM_TILES_KEY), []);
+  const many = Array.from({ length: 80 }, (_, i) => ({ label: "T" + i }));
+  storage.setItem(CUSTOM_TILES_KEY, JSON.stringify({ tiles: [...many, { label: "" }, null, 7] }));
+  assert.equal(loadCustomTiles(storage, CUSTOM_TILES_KEY).length, 48);
+  const dup = normalizeCustomTiles([{ id: "same", label: "A" }, { id: "same", label: "B" }]);
+  assert.notEqual(dup[0].id, dup[1].id);
+});
+
+test("v4 custom tile text and icons are sanitized against HTML injection", () => {
+  const tile = normalizeCustomTile({
+    label: "<img src=x onerror=alert(1)>",
+    spoken: "<script>alert(1)</script>",
+    icon: "<b>",
+  });
+  assert.equal(/[<>]/.test(tile.label), false);
+  assert.equal(/[<>]/.test(tile.spoken), false);
+  assert.equal(tile.icon, "");
+  assert.equal(normalizeTileIcon(TILE_ICONS[3]), TILE_ICONS[3]);
+  assert.equal(normalizeTileIcon("Ab"), "Ab", "Short plain text symbols are allowed");
+  assert.equal(normalizeTileIcon("toolong"), "");
+  assert.equal(normalizeTileIcon('"x'), "");
+  assert.equal(normalizeTileIcon(42), "");
+  const ctrl = normalizeCustomTile({ label: "Hi\u0000\u202Ethere" });
+  assert.equal(ctrl.label, "Hi there");
+
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  const render = app.slice(app.indexOf("function renderCustomTiles"), app.indexOf("function setCustomTileStatus"));
+  assert.ok(render.length > 100);
+  assert.equal(/innerHTML/.test(render), false, "Custom tiles render with textContent only");
+  assert.match(render, /bindDwellTile\(btn,/);
+  assert.match(app, /#custom-tile-grid \.custom-tile/);
+});
+
+test("v4 backup exports version 4 with custom tiles and speech pace, and imports version 3", () => {
+  const tiles = addCustomTile(addCustomTile([], { label: "Juice", category: "need" }), { label: "Swing", icon: "Sw", accent: "blue" });
+  const snap = { ...sampleSnapshot(), customTiles: tiles };
+  const text = exportBackupV4(snap, "2026-01-01T00:00:00.000Z");
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.version, 4);
+  assert.equal(parsed.kind, "settings-backup");
+  assert.equal(parsed.speechRate, 0.8);
+  assert.equal(parsed.customTiles.length, 2);
+  const restored = parseBackupAny(text);
+  assert.equal(restored.version, 4);
+  assert.deepEqual(restored.customTiles, tiles);
+  assert.equal(restored.speech.rate, 0.8);
+  assert.equal(restored.calm, true);
+  assert.equal(restored.dwellMs, 400);
+  assert.deepEqual(restored.customWords.map((w) => w.label), snap.customWords.map((w) => w.label));
+
+  const v3 = exportBackup(sampleSnapshot(), "2026-01-01T00:00:00.000Z");
+  const fromV3 = parseBackupAny(v3);
+  assert.equal(fromV3.version, 3);
+  assert.equal(fromV3.customTiles, null, "Version 3 import keeps custom tiles already on the device");
+  assert.equal(fromV3.speech.rate, 0.8);
+  assert.deepEqual(fromV3.practice.cards, snap.practice.cards);
+
+  const paced = JSON.parse(text);
+  paced.speechRate = 1.1;
+  assert.equal(parseBackupAny(JSON.stringify(paced)).speech.rate, 1.1, "speechRate is the saved pace");
+  assert.deepEqual(buildBackupV4({}).customTiles, []);
+});
+
+test("v4 backup import rejects bad versions, oversized files, and invalid custom tiles", () => {
+  const base = JSON.parse(exportBackupV4({ ...sampleSnapshot(), customTiles: addCustomTile([], { label: "Juice" }) }));
+  const mutate = (fn) => {
+    const copy = JSON.parse(JSON.stringify(base));
+    fn(copy);
+    return JSON.stringify(copy);
+  };
+  assert.throws(() => parseBackupAny(mutate((b) => { b.version = 5; })), /version/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.version = 2; })), /version/);
+  assert.throws(() => parseBackupAny(mutate((b) => { delete b.customTiles; })), /custom tiles/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles = {}; })), /custom tiles/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles = Array.from({ length: 49 }, (_, i) => ({ id: "t" + i, label: "T" })); })), /more than 48/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles[0].label = "<b>x</b>"; })), /disallowed/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles[0].label = "L".repeat(33); })), /too long/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles[0].label = ""; })), /invalid/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles[0].category = "secret"; })), /category/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles[0].accent = "neon"; })), /accent/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles[0].icon = "way too long symbol"; })), /icon/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles[0].spoken = 5; })), /invalid/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.customTiles.push({ ...b.customTiles[0] }); })), /duplicate/);
+  assert.throws(() => parseBackupAny(mutate((b) => { delete b.speechRate; })), /pace/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.speechRate = 2; })), /pace/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.speechRate = "0.9"; })), /pace/);
+  assert.throws(() => parseBackupAny(mutate((b) => { b.dwellMs = 123; })), /dwell/);
+  assert.throws(() => parseBackupAny("x".repeat(BACKUP_MAX_CHARS + 1)), /too large/);
+  assert.throws(() => parseBackupAny("{bad"), /not valid JSON/);
+  assert.throws(() => parseBackupAny(JSON.stringify({ app: "Other" })), /not an EchoBridge/);
+
+  const v3bad = JSON.parse(exportBackup(sampleSnapshot()));
+  v3bad.speech.rate = 9;
+  assert.throws(() => parseBackupAny(JSON.stringify(v3bad)), /rate/);
+});
+
+test("v4 speech pace presets and Slow Echo stay inside safe rate bounds", () => {
+  assert.deepEqual(PACE_PRESETS.map((p) => [p.id, p.rate]), [["slow", 0.75], ["normal", 0.95], ["brisk", 1.1]]);
+  assert.equal(paceForRate(0.75), "slow");
+  assert.equal(paceForRate(0.95), "normal");
+  assert.equal(paceForRate(1.1), "brisk");
+  assert.equal(paceForRate(1.0), null);
+  assert.equal(rateForPace("slow"), 0.75);
+  assert.equal(rateForPace("nope"), null);
+  assert.equal(SLOW_ECHO_RATE, 0.72);
+  assert.equal(slowEchoRate(), 0.72);
+  assert.ok(slowEchoRate() >= 0.6 && slowEchoRate() <= 1.3);
+  assert.equal(slowEchoText("I want more", "Water"), "I want more");
+  assert.equal(slowEchoText("", "Water"), "Water");
+  assert.equal(slowEchoText("", ""), "");
+  assert.equal(slowEchoText(null, undefined), "");
+
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.match(html, /id="btn-slow-echo"[^>]*data-scan="strip"/);
+  assert.match(html, /data-pace="slow"/);
+  assert.match(html, /data-pace="normal"/);
+  assert.match(html, /data-pace="brisk"/);
+  assert.match(html, /id="custom-tile-builder"/);
+  assert.match(html, /id="custom-tile-grid"/);
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  const slow = app.slice(app.indexOf('getElementById("btn-slow-echo")'), app.indexOf('getElementById("btn-send-echo")'));
+  assert.match(slow, /rate: slowEchoRate\(\)/);
+  assert.equal(/persistSpeech|state\.speech\s*=/.test(slow), false, "Slow Echo never changes the saved rate");
+  const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
+  assert.match(sw, /\.\/v4\.js/);
 });

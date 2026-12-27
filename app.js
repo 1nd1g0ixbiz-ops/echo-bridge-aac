@@ -55,11 +55,29 @@ import {
   saveAccessSettings,
   normalizeDwellMs,
   dwellApplies,
-  exportBackup,
-  parseBackup,
   buildPracticeSummary,
   BACKUP_MAX_CHARS,
 } from "./v3.js";
+import {
+  CUSTOM_TILES_KEY,
+  MAX_CUSTOM_TILES,
+  TILE_CATEGORIES,
+  TILE_ACCENTS,
+  TILE_ICONS,
+  PACE_PRESETS,
+  loadCustomTiles,
+  saveCustomTiles,
+  addCustomTile,
+  updateCustomTile,
+  deleteCustomTile,
+  normalizeTileIcon,
+  paceForRate,
+  rateForPace,
+  slowEchoRate,
+  slowEchoText,
+  exportBackupV4,
+  parseBackupAny,
+} from "./v4.js";
 import { setSpeechPrefs, listVoices, onVoicesChanged } from "./audio.js";
 
 const STORAGE_KEY = "echobridge_local_logs_v1";
@@ -86,6 +104,9 @@ const state = {
   prefs: loadPrefs(),
   access: loadAccessSettings(localStorage, ACCESS_KEY),
   editingCustomId: null,
+  customTiles: loadCustomTiles(localStorage, CUSTOM_TILES_KEY),
+  editingTileId: null,
+  tileIcon: "",
   scan: createScanState({ count: 24, intervalMs: 1800 }),
   scanTimer: null,
 };
@@ -322,6 +343,16 @@ function initCoreGrid() {
       return;
     }
     speak(state.lastSpoken);
+  });
+
+  document.getElementById("btn-slow-echo").addEventListener("click", () => {
+    const text = slowEchoText(stripSpeech(state.phrase), state.lastSpoken);
+    if (!text) {
+      showToast("Nothing to echo yet. Tap a tile first.");
+      return;
+    }
+    // Fixed slow modeling pace. The saved speech rate is not changed.
+    speak(text, { rate: slowEchoRate() });
   });
 
   document.getElementById("btn-send-echo").addEventListener("click", () => {
@@ -939,6 +970,9 @@ function refreshAfterRestore() {
   renderFringe();
   renderPracticeCards();
   renderPracticeTotals();
+  renderCustomTiles();
+  renderCustomTileManager();
+  renderPacePresets();
 }
 
 function initCaregiverSettings() {
@@ -950,7 +984,8 @@ function initCaregiverSettings() {
   });
 
   document.getElementById("btn-backup-export").addEventListener("click", () => {
-    const payload = exportBackup({
+    const payload = exportBackupV4({
+      customTiles: state.customTiles,
       customWords: state.customWords,
       practice: state.practice,
       speech: state.speech,
@@ -968,7 +1003,7 @@ function initCaregiverSettings() {
     if (!file) return;
     try {
       if (file.size > BACKUP_MAX_CHARS) throw new Error("Backup file is too large (limit 512 KB).");
-      const restored = parseBackup(await file.text());
+      const restored = parseBackupAny(await file.text());
       state.customWords = restored.customWords;
       persistCustomWords();
       state.practice = restored.practice;
@@ -977,8 +1012,17 @@ function initCaregiverSettings() {
       persistSpeech();
       state.access = { calm: restored.calm, dwellMs: restored.dwellMs };
       persistAccess();
+      if (Array.isArray(restored.customTiles)) {
+        state.customTiles = restored.customTiles;
+        persistCustomTiles();
+      }
       refreshAfterRestore();
-      setBackupStatus("Backup restored locally. Custom words, practice counts, speech, calm mode, and dwell delay updated.", "ok");
+      setBackupStatus(
+        restored.version === 4
+          ? "Backup restored locally. Custom words, custom tiles, practice counts, speech pace, calm mode, and dwell delay updated."
+          : "Version 3 backup restored locally. Custom words, practice counts, speech, calm mode, and dwell delay updated. Custom tiles on this device were kept.",
+        "ok"
+      );
       showToast("Restored settings backup locally.");
     } catch (err) {
       setBackupStatus("Import rejected. " + ((err && err.message) || "Backup could not be read.") + " Nothing was changed.", "error");
@@ -1222,6 +1266,7 @@ function scanTargets() {
   if (name === "core") {
     return [
       ...document.querySelectorAll("#core-grid .core-tile"),
+      ...document.querySelectorAll("#custom-tile-grid .custom-tile"),
       ...document.querySelectorAll("#panel-core [data-scan='strip']"),
     ];
   }
@@ -1324,20 +1369,40 @@ function initScanAndKeyboard() {
     if (typing) return;
     const arrows = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Home", "End"];
     if (!arrows.includes(ev.key)) return;
-    const grid = activePanelName() === "fringe"
-      ? document.getElementById("fringe-grid")
-      : activePanelName() === "core"
-        ? document.getElementById("core-grid")
-        : null;
-    if (!grid) return;
-    const tiles = [...grid.querySelectorAll("button")];
-    if (!tiles.length) return;
-    const current = tiles.indexOf(document.activeElement);
-    const cols = activePanelName() === "fringe" ? (window.innerWidth <= 720 ? 2 : 4) : (window.innerWidth <= 720 ? 3 : 6);
-    const next = moveFocus(current < 0 ? 0 : current, ev.key, cols, tiles.length);
+    const panel = activePanelName();
+    if (panel !== "fringe" && panel !== "core") return;
+    const narrow = window.innerWidth <= 720;
+    const groups = panel === "fringe"
+      ? [{ tiles: [...document.querySelectorAll("#fringe-grid button")], cols: narrow ? 2 : 4 }]
+      : [
+          { tiles: [...document.querySelectorAll("#core-grid .core-tile")], cols: narrow ? 3 : 6 },
+          { tiles: [...document.querySelectorAll("#custom-tile-grid .custom-tile")], cols: narrow ? 3 : 6 },
+        ];
+    const live = groups.filter((g) => g.tiles.length > 0);
+    if (!live.length) return;
+    let gi = live.findIndex((g) => g.tiles.includes(document.activeElement));
+    let current = gi < 0 ? 0 : live[gi].tiles.indexOf(document.activeElement);
+    if (gi < 0) gi = 0;
+    const group = live[gi];
+    let target = null;
+    const row = Math.floor(current / group.cols);
+    const lastRow = Math.floor((group.tiles.length - 1) / group.cols);
+    if (ev.key === "ArrowDown" && row === lastRow && gi < live.length - 1) {
+      const below = live[gi + 1];
+      target = below.tiles[Math.min(current % group.cols, below.tiles.length - 1)];
+    } else if (ev.key === "ArrowUp" && row === 0 && gi > 0) {
+      const above = live[gi - 1];
+      const aboveLastRow = Math.floor((above.tiles.length - 1) / above.cols);
+      const idx = aboveLastRow * above.cols + (current % group.cols);
+      target = above.tiles[Math.min(idx, above.tiles.length - 1)];
+    } else {
+      const next = moveFocus(current, ev.key, group.cols, group.tiles.length);
+      target = group.tiles[next];
+    }
+    if (!target) return;
     ev.preventDefault();
-    tiles.forEach((tile, i) => { tile.tabIndex = i === next ? 0 : -1; });
-    tiles[next].focus();
+    for (const g of live) g.tiles.forEach((tile) => { tile.tabIndex = tile === target ? 0 : -1; });
+    target.focus();
   });
 
   document.querySelectorAll(".tab").forEach((tab) => {
@@ -1417,6 +1482,262 @@ function buildPrintBoard() {
   root.appendChild(page2);
 }
 
+
+// v4 caregiver custom tiles. Rendered below the locked core grid with textContent only.
+function persistCustomTiles() {
+  state.customTiles = saveCustomTiles(localStorage, CUSTOM_TILES_KEY, state.customTiles);
+}
+
+function categoryLabel(id) {
+  const hit = TILE_CATEGORIES.find((c) => c.id === id);
+  return hit ? hit.label : "My Words";
+}
+
+function renderCustomTiles() {
+  const section = document.getElementById("custom-tiles-section");
+  const grid = document.getElementById("custom-tile-grid");
+  if (!section || !grid) return;
+  grid.textContent = "";
+  section.hidden = state.customTiles.length === 0;
+  state.customTiles.forEach((tile, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "core-tile custom-tile";
+    btn.dataset.cat = tile.category === "my-words" ? "control" : tile.category;
+    btn.dataset.accent = tile.accent;
+    btn.dataset.scan = "custom";
+    btn.dataset.tileId = tile.id;
+    btn.tabIndex = idx === 0 ? 0 : -1;
+    btn.setAttribute("aria-label", tile.spoken || tile.label);
+    if (tile.icon) {
+      const icon = document.createElement("span");
+      icon.className = "tile-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = tile.icon;
+      btn.appendChild(icon);
+    }
+    const label = document.createElement("span");
+    label.textContent = tile.label;
+    const cat = document.createElement("span");
+    cat.className = "tile-cat";
+    cat.textContent = categoryLabel(tile.category);
+    btn.append(label, cat);
+    bindDwellTile(btn, () => {
+      btn.classList.add("pressed");
+      setTimeout(() => btn.classList.remove("pressed"), 140);
+      handleWordTap(tile.label, tile.spoken || tile.label);
+    });
+    grid.appendChild(btn);
+  });
+  if (activePanelName() === "core") refreshScanTargets();
+}
+
+function setCustomTileStatus(message, kind) {
+  const el = document.getElementById("custom-tile-status");
+  if (!el) return;
+  el.textContent = message;
+  el.dataset.state = kind || "";
+}
+
+function renderIconPicker() {
+  const wrap = document.getElementById("custom-tile-icons");
+  if (!wrap) return;
+  wrap.textContent = "";
+  const none = document.createElement("button");
+  none.type = "button";
+  none.className = "icon-choice";
+  none.dataset.icon = "";
+  none.textContent = "None";
+  wrap.appendChild(none);
+  TILE_ICONS.forEach((icon) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "icon-choice";
+    b.dataset.icon = icon;
+    b.textContent = icon;
+    b.setAttribute("aria-label", "Icon " + icon);
+    wrap.appendChild(b);
+  });
+  wrap.addEventListener("click", (ev) => {
+    const choice = ev.target.closest(".icon-choice");
+    if (!choice) return;
+    state.tileIcon = choice.dataset.icon || "";
+    document.getElementById("custom-tile-symbol").value = "";
+    paintIconPicker();
+  });
+  paintIconPicker();
+}
+
+function paintIconPicker() {
+  const symbol = document.getElementById("custom-tile-symbol").value.trim();
+  document.querySelectorAll("#custom-tile-icons .icon-choice").forEach((b) => {
+    const on = !symbol && (b.dataset.icon || "") === state.tileIcon;
+    b.setAttribute("aria-pressed", String(on));
+    b.classList.toggle("active", on);
+  });
+}
+
+function fillSelect(id, items) {
+  const sel = document.getElementById(id);
+  sel.textContent = "";
+  items.forEach((item) => {
+    const opt = document.createElement("option");
+    opt.value = item.id;
+    opt.textContent = item.label;
+    sel.appendChild(opt);
+  });
+}
+
+function resetCustomTileForm() {
+  state.editingTileId = null;
+  state.tileIcon = "";
+  document.getElementById("custom-tile-form").reset();
+  document.getElementById("custom-tile-edit-id").value = "";
+  document.getElementById("custom-tile-form-title").textContent = "Custom Tiles";
+  document.getElementById("btn-custom-tile-save").textContent = "Add Tile";
+  document.getElementById("btn-custom-tile-cancel").hidden = true;
+  paintIconPicker();
+}
+
+function beginEditTile(tile) {
+  state.editingTileId = tile.id;
+  state.tileIcon = TILE_ICONS.includes(tile.icon) ? tile.icon : "";
+  document.getElementById("custom-tile-edit-id").value = tile.id;
+  document.getElementById("custom-tile-label").value = tile.label;
+  document.getElementById("custom-tile-spoken").value = tile.spoken === tile.label ? "" : tile.spoken;
+  document.getElementById("custom-tile-category").value = tile.category;
+  document.getElementById("custom-tile-accent").value = tile.accent;
+  document.getElementById("custom-tile-symbol").value = tile.icon && !TILE_ICONS.includes(tile.icon) ? tile.icon : "";
+  document.getElementById("custom-tile-form-title").textContent = "Edit Custom Tile";
+  document.getElementById("btn-custom-tile-save").textContent = "Save Tile";
+  document.getElementById("btn-custom-tile-cancel").hidden = false;
+  paintIconPicker();
+  document.getElementById("custom-tile-label").focus();
+}
+
+function renderCustomTileManager() {
+  const list = document.getElementById("custom-tile-manage-list");
+  if (!list) return;
+  list.textContent = "";
+  if (state.customTiles.length === 0) {
+    const li = document.createElement("li");
+    li.className = "micro-note";
+    li.textContent = "No custom tiles yet.";
+    list.appendChild(li);
+    return;
+  }
+  state.customTiles.forEach((tile) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = (tile.icon ? tile.icon + " " : "") + tile.label + " (" + categoryLabel(tile.category) + ")";
+    const actions = document.createElement("span");
+    actions.className = "fringe-manage-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "btn btn-ghost";
+    edit.textContent = "Edit";
+    edit.setAttribute("aria-label", "Edit custom tile " + tile.label);
+    edit.addEventListener("click", () => beginEditTile(tile));
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn-danger";
+    del.textContent = "Delete";
+    del.setAttribute("aria-label", "Delete custom tile " + tile.label);
+    del.addEventListener("click", () => {
+      if (!confirm('Delete custom tile "' + tile.label + '"?')) return;
+      state.customTiles = deleteCustomTile(state.customTiles, tile.id);
+      persistCustomTiles();
+      if (state.editingTileId === tile.id) resetCustomTileForm();
+      renderCustomTiles();
+      renderCustomTileManager();
+      setCustomTileStatus("Deleted custom tile.", "ok");
+    });
+    actions.append(edit, del);
+    li.append(name, actions);
+    list.appendChild(li);
+  });
+}
+
+function renderPacePresets() {
+  const active = paceForRate(state.speech.rate);
+  document.querySelectorAll("#pace-presets .pace-btn").forEach((btn) => {
+    const on = btn.dataset.pace === active;
+    btn.setAttribute("aria-pressed", String(on));
+    btn.classList.toggle("active", on);
+  });
+  const note = document.getElementById("pace-note");
+  if (note) {
+    const hit = PACE_PRESETS.find((p) => p.id === active);
+    note.textContent = hit
+      ? hit.label + " pace, " + hit.rate.toFixed(2) + "x."
+      : "Custom pace " + state.speech.rate.toFixed(2) + "x from the rate slider.";
+  }
+}
+
+function initCustomTiles() {
+  fillSelect("custom-tile-category", TILE_CATEGORIES);
+  fillSelect("custom-tile-accent", TILE_ACCENTS);
+  renderIconPicker();
+  renderCustomTiles();
+  renderCustomTileManager();
+  renderPacePresets();
+
+  document.getElementById("custom-tile-symbol").addEventListener("input", paintIconPicker);
+
+  document.getElementById("custom-tile-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const symbolRaw = document.getElementById("custom-tile-symbol").value.trim();
+    let icon = state.tileIcon;
+    if (symbolRaw) {
+      icon = normalizeTileIcon(symbolRaw);
+      if (!icon) {
+        setCustomTileStatus("Plain text symbol must be up to 4 characters with no markup.", "error");
+        return;
+      }
+    }
+    const input = {
+      label: document.getElementById("custom-tile-label").value,
+      spoken: document.getElementById("custom-tile-spoken").value,
+      category: document.getElementById("custom-tile-category").value,
+      accent: document.getElementById("custom-tile-accent").value,
+      icon,
+    };
+    try {
+      if (state.editingTileId) {
+        state.customTiles = updateCustomTile(state.customTiles, state.editingTileId, input);
+        setCustomTileStatus("Saved custom tile.", "ok");
+      } else {
+        state.customTiles = addCustomTile(state.customTiles, input);
+        setCustomTileStatus("Added custom tile. It now shows below the core grid.", "ok");
+      }
+    } catch (err) {
+      setCustomTileStatus((err && err.message) || "Custom tile could not be saved.", "error");
+      return;
+    }
+    persistCustomTiles();
+    resetCustomTileForm();
+    renderCustomTiles();
+    renderCustomTileManager();
+  });
+
+  document.getElementById("btn-custom-tile-cancel").addEventListener("click", () => {
+    resetCustomTileForm();
+    setCustomTileStatus("Edit cancelled.", "");
+  });
+
+  document.querySelectorAll("#pace-presets .pace-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const rate = rateForPace(btn.dataset.pace);
+      if (rate === null) return;
+      state.speech = { ...state.speech, rate };
+      persistSpeech();
+      renderSpeechControls();
+      renderPacePresets();
+    });
+  });
+  document.getElementById("speech-rate").addEventListener("input", renderPacePresets);
+}
+
 initTopbar();
 initTabs();
 initCoreGrid();
@@ -1426,6 +1747,7 @@ initDttc();
 initLogControls();
 initPractice();
 initCaregiverSettings();
+initCustomTiles();
 initScanAndKeyboard();
 window.addEventListener("beforeprint", () => {
   if (printKind === "summary") buildPrintSummary();

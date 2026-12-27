@@ -78,6 +78,7 @@
             <button id="btn-backspace" class="btn btn-ghost" type="button" data-scan="strip">Backspace</button>
             <button id="btn-clear-phrase" class="btn btn-ghost" type="button" data-scan="strip">Clear</button>
             <button id="btn-repeat-last" class="btn btn-ghost" type="button" data-scan="strip">Repeat Last</button>
+            <button id="btn-slow-echo" class="btn btn-ghost" type="button" data-scan="strip" title="Replay the current phrase slowly for modeling. Your saved pace stays the same.">Slow Echo</button>
             <button id="btn-send-echo" class="btn btn-accent" type="button" data-scan="strip">Practice in Echo Bridge</button>
           </div>
         </div>
@@ -101,6 +102,12 @@
       </div>
 
       <div id="core-grid" class="core-grid" role="grid" aria-label="24-word motor-plan core grid"></div>
+
+      <section id="custom-tiles-section" class="custom-tiles-section" aria-labelledby="custom-tiles-heading" hidden>
+        <h2 id="custom-tiles-heading" class="custom-tiles-heading">Custom Tiles</h2>
+        <p class="helper-note">Caregiver tiles added in Caregiver Settings. They sit below the locked core grid, so the 24 core positions never move.</p>
+        <div id="custom-tile-grid" class="custom-tile-grid" role="grid" aria-label="Caregiver custom tiles"></div>
+      </section>
     </section>
 
     <!-- TAB 2: FRINGE / CUSTOM WORDS (separate from the locked core grid) -->
@@ -341,6 +348,15 @@
           Touch dwell asks for a short hold before a Core or Fringe tile activates, which helps avoid accidental brush taps.
           Keyboard and switch selections stay instant. Backups stay on this device.
         </p>
+        <div class="caregiver-row" role="group" aria-label="Speech pace">
+          <span class="pace-label">Speech pace</span>
+          <div id="pace-presets" class="pace-presets">
+            <button class="btn pace-btn" type="button" data-pace="slow" aria-pressed="false">Slow 0.75x</button>
+            <button class="btn pace-btn" type="button" data-pace="normal" aria-pressed="true">Normal 0.95x</button>
+            <button class="btn pace-btn" type="button" data-pace="brisk" aria-pressed="false">Brisk 1.10x</button>
+          </div>
+          <span id="pace-note" class="micro-note" aria-live="polite"></span>
+        </div>
         <div class="caregiver-row">
           <label class="control-pill" for="dwell-select">
             <span>Touch dwell</span>
@@ -362,6 +378,46 @@
           <button id="btn-print-summary" class="btn btn-ghost" type="button">Print Practice Summary</button>
         </div>
         <p id="backup-status" class="micro-note backup-status" role="status" aria-live="polite"></p>
+
+        <div class="custom-tile-builder" id="custom-tile-builder">
+          <h3 id="custom-tile-form-title">Custom Tiles</h3>
+          <p class="helper-note">
+            Add tiles that appear below the locked core grid on the Core tab. Tiles stay on this device only.
+            Use a short label. The spoken phrase is optional and is said instead of the label when filled in.
+          </p>
+          <form id="custom-tile-form" autocomplete="off">
+            <input type="hidden" id="custom-tile-edit-id" value="" />
+            <div class="form-row">
+              <label>Display label
+                <input id="custom-tile-label" type="text" maxlength="32" required />
+              </label>
+              <label>Spoken phrase (optional)
+                <input id="custom-tile-spoken" type="text" maxlength="80" />
+              </label>
+            </div>
+            <div class="form-row">
+              <label>Category
+                <select id="custom-tile-category"></select>
+              </label>
+              <label>Color or accent
+                <select id="custom-tile-accent"></select>
+              </label>
+            </div>
+            <fieldset class="icon-fieldset">
+              <legend>Icon or symbol</legend>
+              <div id="custom-tile-icons" class="icon-picker" role="group" aria-label="Built-in icons"></div>
+              <label class="full-label">Plain text symbol (optional, up to 4 characters)
+                <input id="custom-tile-symbol" type="text" maxlength="4" />
+              </label>
+            </fieldset>
+            <div class="export-actions">
+              <button id="btn-custom-tile-save" class="btn btn-primary" type="submit">Add Tile</button>
+              <button id="btn-custom-tile-cancel" class="btn btn-ghost" type="button" hidden>Cancel Edit</button>
+            </div>
+          </form>
+          <p id="custom-tile-status" class="micro-note backup-status" role="status" aria-live="polite"></p>
+          <ul id="custom-tile-manage-list" class="fringe-manage-list" aria-label="Manage custom tiles"></ul>
+        </div>
       </div>
     </section>
   </main>
