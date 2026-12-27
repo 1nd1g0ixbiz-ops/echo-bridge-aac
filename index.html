@@ -84,6 +84,44 @@
         </div>
       </div>
 
+      <details id="first-then-board" class="first-then" open>
+        <summary class="first-then-summary">First-Then Board</summary>
+        <div class="first-then-body">
+          <div class="first-then-slots">
+            <div class="first-then-slot" id="ft-slot-first" data-slot="first">
+              <span class="first-then-tag">First</span>
+              <span class="first-then-icon" id="ft-first-icon" aria-hidden="true"></span>
+              <span class="first-then-label" id="ft-first-label">Choose a tile</span>
+              <span class="first-then-check" id="ft-first-check" hidden>Done</span>
+            </div>
+            <span class="first-then-arrow" aria-hidden="true">&rarr;</span>
+            <div class="first-then-slot" id="ft-slot-then" data-slot="then">
+              <span class="first-then-tag">Then</span>
+              <span class="first-then-icon" id="ft-then-icon" aria-hidden="true"></span>
+              <span class="first-then-label" id="ft-then-label">Choose a tile</span>
+            </div>
+          </div>
+          <div class="first-then-pickers">
+            <label>First tile
+              <select id="ft-first-select" aria-label="First tile"></select>
+            </label>
+            <label>Then tile
+              <select id="ft-then-select" aria-label="Then tile"></select>
+            </label>
+          </div>
+          <div class="first-then-actions" role="group" aria-label="First-Then actions">
+            <button id="btn-ft-pick-first" class="btn btn-ghost" type="button" data-scan="first-then" aria-pressed="false">Pick First by Tap</button>
+            <button id="btn-ft-pick-then" class="btn btn-ghost" type="button" data-scan="first-then" aria-pressed="false">Pick Then by Tap</button>
+            <button id="btn-ft-speak" class="btn btn-primary" type="button" data-scan="first-then">Speak First-Then</button>
+            <button id="btn-ft-done" class="btn btn-accent" type="button" data-scan="first-then" aria-pressed="false">First Done</button>
+            <button id="btn-ft-swap" class="btn btn-ghost" type="button" data-scan="first-then">Swap</button>
+            <button id="btn-ft-clear-first" class="btn btn-ghost" type="button" data-scan="first-then">Clear First</button>
+            <button id="btn-ft-clear-then" class="btn btn-ghost" type="button" data-scan="first-then">Clear Then</button>
+          </div>
+          <p id="ft-status" class="micro-note" role="status" aria-live="polite">Pick a First tile and a Then tile.</p>
+        </div>
+      </details>
+
       <p class="helper-note">
         Fixed spatial coordinates lock motor planning. Positions never shift so muscle memory stays automatic.
       </p>
@@ -344,6 +382,15 @@
 
       <div class="card caregiver-settings" id="caregiver-settings">
         <h2>Caregiver Settings</h2>
+        <div class="caregiver-lock-bar" id="caregiver-lock-bar" hidden>
+          <button id="btn-caregiver-settings" class="btn btn-primary hold-btn" type="button" aria-controls="caregiver-settings-body" aria-expanded="false">
+            <span class="hold-ring" aria-hidden="true"></span>
+            <span id="caregiver-settings-label">Hold to Open Settings (2 seconds)</span>
+          </button>
+          <span class="hold-track" aria-hidden="true"><span id="caregiver-hold-fill" class="hold-fill"></span></span>
+          <span id="caregiver-lock-note" class="micro-note" role="status" aria-live="polite">Caregiver lock is on. Hold the button, or hold Enter or Space, for 2 seconds.</span>
+        </div>
+        <div id="caregiver-settings-body">
         <p class="helper-note">
           Touch dwell asks for a short hold before a Core or Fringe tile activates, which helps avoid accidental brush taps.
           Keyboard and switch selections stay instant. Backups stay on this device.
@@ -376,6 +423,16 @@
             <input id="file-backup-import" type="file" accept="application/json,.json" hidden />
           </label>
           <button id="btn-print-summary" class="btn btn-ghost" type="button">Print Practice Summary</button>
+        </div>
+        <div class="caregiver-row">
+          <label class="echo-toggle" for="caregiver-lock-toggle">
+            <input id="caregiver-lock-toggle" type="checkbox" />
+            <span>Caregiver lock: require a 2-second hold to open Caregiver Settings</span>
+          </label>
+        </div>
+        <div class="export-actions">
+          <button id="btn-print-lowtech" class="btn btn-ghost" type="button">Print Low-Tech Board</button>
+          <button id="btn-caregiver-close" class="btn btn-ghost" type="button" hidden>Close Settings</button>
         </div>
         <p id="backup-status" class="micro-note backup-status" role="status" aria-live="polite"></p>
 
@@ -417,6 +474,7 @@
           </form>
           <p id="custom-tile-status" class="micro-note backup-status" role="status" aria-live="polite"></p>
           <ul id="custom-tile-manage-list" class="fringe-manage-list" aria-label="Manage custom tiles"></ul>
+        </div>
         </div>
       </div>
     </section>

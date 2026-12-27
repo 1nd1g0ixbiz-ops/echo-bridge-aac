@@ -227,7 +227,7 @@ test("print stylesheet hides interactive chrome and lays out a landscape backup 
 
 test("service worker precaches every runtime file and every listed asset exists", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.match(sw, /echobridge-v5/);
+  assert.match(sw, /echobridge-v6/);
   const listed = [...sw.matchAll(/"(\.\/?[^"]*)"/g)].map((m) => m[1]);
   assert.ok(listed.length >= 8);
   for (const asset of listed) {
@@ -615,9 +615,9 @@ test("practice summary lists deck counts, custom word count, settings, and date 
   assert.match(app, /function buildPrintSummary/);
 });
 
-test("service worker cache is echobridge-v5 and precaches v3.js", () => {
+test("service worker cache is echobridge-v6 and precaches v3.js and v5.js", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.match(sw, /echobridge-v5/);
+  assert.match(sw, /echobridge-v6/);
   assert.doesNotMatch(sw, /echobridge-v3/);
   assert.match(sw, /"\.\/v3\.js"/);
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
@@ -840,4 +840,138 @@ test("v4 speech pace presets and Slow Echo stay inside safe rate bounds", () => 
   assert.equal(/persistSpeech|state\.speech\s*=/.test(slow), false, "Slow Echo never changes the saved rate");
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
   assert.match(sw, /\.\/v4\.js/);
+});
+
+import {
+  V5_KEY,
+  CAREGIVER_HOLD_MS,
+  coreRef,
+  customRef,
+  firstThenChoices,
+  normalizeFirstThen,
+  loadV5Settings,
+  saveV5Settings,
+  pruneFirstThen,
+  setFirstThenSlot,
+  swapFirstThen,
+  markFirstDone,
+  firstThenSpeech,
+  holdProgress,
+  buildLowTechBoard,
+  buildBackupV5,
+  exportBackupV5,
+  parseBackupV5,
+} from "./v5.js";
+import { buildBackupV4 as buildV4ForV5Test } from "./v4.js";
+import { buildBackup as buildV3ForV5Test } from "./v3.js";
+
+test("v5 First-Then state validates references and falls back safely when a custom tile is deleted", () => {
+  const tiles = [{ id: "ct-park", label: "Park", spoken: "Go to the park" }];
+  const choices = firstThenChoices(tiles);
+  assert.equal(choices.length, 25);
+  assert.equal(choices[0].ref, "core:i");
+  let ft = setFirstThenSlot(null, "first", coreRef("eat"), tiles);
+  ft = setFirstThenSlot(ft, "then", customRef("ct-park"), tiles);
+  assert.deepEqual(ft, { firstId: "core:eat", thenId: "custom:ct-park", firstDone: false });
+  assert.equal(firstThenSpeech(ft, tiles), "First Eat, then Go to the park");
+  ft = markFirstDone(ft, tiles);
+  assert.equal(ft.firstDone, true);
+  const swapped = swapFirstThen(ft, tiles);
+  assert.deepEqual(swapped, { firstId: "custom:ct-park", thenId: "core:eat", firstDone: false });
+  // Orphan cleanup after the custom tile is deleted.
+  const pruned = pruneFirstThen(ft, []);
+  assert.deepEqual(pruned, { firstId: "core:eat", thenId: null, firstDone: true });
+  assert.equal(firstThenSpeech(pruned, []), "");
+  // Unknown refs, wrong types, and done without a First tile all fall back.
+  assert.deepEqual(normalizeFirstThen({ firstId: "custom:gone", thenId: 7, firstDone: true }, tiles), { firstId: null, thenId: null, firstDone: false });
+  assert.deepEqual(normalizeFirstThen("junk", tiles), { firstId: null, thenId: null, firstDone: false });
+  assert.deepEqual(setFirstThenSlot(ft, "then", "core:nope", tiles).thenId, null);
+  assert.equal(markFirstDone({ firstId: null, thenId: "core:eat", firstDone: false }, tiles).firstDone, false);
+});
+
+test("v5 First-Then and caregiver lock persist locally and default to unlocked", () => {
+  const storage = v4MemoryStorage();
+  const fresh = loadV5Settings(storage, []);
+  assert.deepEqual(fresh, { firstThen: { firstId: null, thenId: null, firstDone: false }, caregiverLock: false });
+  const saved = saveV5Settings(storage, { firstThen: { firstId: "core:play", thenId: "core:rest", firstDone: true }, caregiverLock: true }, []);
+  assert.equal(saved.caregiverLock, true);
+  assert.deepEqual(loadV5Settings(storage, []), saved);
+  const corrupt = v4MemoryStorage({ [V5_KEY]: "{not json" });
+  assert.equal(loadV5Settings(corrupt, []).caregiverLock, false);
+  const truthy = v4MemoryStorage({ [V5_KEY]: JSON.stringify({ caregiverLock: "yes" }) });
+  assert.equal(loadV5Settings(truthy, []).caregiverLock, false);
+  assert.equal(CAREGIVER_HOLD_MS, 2000);
+  assert.equal(holdProgress(1000), 0.5);
+  assert.equal(holdProgress(5000), 1);
+  assert.equal(holdProgress(-3), 0);
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.match(html, /id="btn-caregiver-settings"/);
+  assert.match(html, /id="caregiver-lock-toggle"/);
+  assert.match(html, /id="first-then-board"/);
+});
+
+test("v5 backup exports version 5 and imports version 5, 4, and 3 backups", () => {
+  const snapshot = {
+    customWords: [],
+    practice: {},
+    speech: { voiceURI: "", rate: 0.75, pitch: 1, mode: "instant", echoWords: true },
+    calm: true,
+    dwellMs: 200,
+    customTiles: [{ id: "ct-park", label: "Park" }],
+    firstThen: { firstId: "core:eat", thenId: "custom:ct-park", firstDone: true },
+    caregiverLock: true,
+  };
+  const text = exportBackupV5(snapshot, "2026-01-01T00:00:00.000Z");
+  const obj = JSON.parse(text);
+  assert.equal(obj.version, 5);
+  assert.equal(obj.caregiverLock, true);
+  const restored = parseBackupV5(text);
+  assert.equal(restored.version, 5);
+  assert.deepEqual(restored.firstThen, snapshot.firstThen);
+  assert.equal(restored.caregiverLock, true);
+  assert.equal(restored.customTiles.length, 1);
+  assert.equal(restored.speech.rate, 0.75);
+  assert.equal(restored.calm, true);
+  assert.equal(restored.dwellMs, 200);
+
+  const v4 = parseBackupV5(JSON.stringify(buildV4ForV5Test(snapshot)));
+  assert.equal(v4.version, 4);
+  assert.equal(v4.customTiles.length, 1);
+  assert.equal(v4.firstThen, null);
+  assert.equal(v4.caregiverLock, null);
+
+  const v3 = parseBackupV5(JSON.stringify(buildV3ForV5Test(snapshot)));
+  assert.equal(v3.version, 3);
+  assert.equal(v3.customTiles, null);
+  assert.equal(v3.firstThen, null);
+  assert.equal(v3.caregiverLock, null);
+
+  // Orphan reference inside a valid v5 file falls back to empty.
+  const orphan = parseBackupV5(JSON.stringify({ ...obj, firstThen: { firstId: "custom:missing", thenId: "core:eat", firstDone: true } }));
+  assert.deepEqual(orphan.firstThen, { firstId: null, thenId: "core:eat", firstDone: false });
+
+  assert.throws(() => parseBackupV5(JSON.stringify({ ...obj, caregiverLock: "on" })), /caregiver lock/);
+  assert.throws(() => parseBackupV5(JSON.stringify({ ...obj, firstThen: { firstId: 3, thenId: null, firstDone: false } })), /First-Then/);
+  assert.throws(() => parseBackupV5(JSON.stringify({ ...obj, firstThen: { firstId: null, thenId: null, firstDone: "yes" } })), /First-Then/);
+  assert.throws(() => parseBackupV5(JSON.stringify({ ...obj, version: 6 })), /version/);
+  assert.throws(() => parseBackupV5("x".repeat(512 * 1024 + 1)), /too large/);
+  assert.equal(buildBackupV5({}).caregiverLock, false);
+});
+
+test("v5 low-tech print board keeps the locked core layout and lists custom tiles as plain text", () => {
+  const board = buildLowTechBoard([{ id: "ct-a", label: "<b>Park</b>", icon: "" }, { id: "ct-b", label: "Snack" }]);
+  assert.equal(board.core.length, 24);
+  assert.deepEqual(board.core.map((c) => c.label).slice(0, 6), ["I", "You", "Want", "More", "Help", "Stop"]);
+  assert.deepEqual(board.core[23], { label: "Love", cat: "social", row: 3, col: 5 });
+  assert.deepEqual(board.custom.map((t) => t.label), ["bPark/b", "Snack"]);
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  const fn = app.slice(app.indexOf("function buildLowTechPrint"), app.indexOf("function initV5"));
+  assert.ok(fn.length > 100);
+  assert.doesNotMatch(fn, /innerHTML/);
+  assert.match(fn, /textContent/);
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.match(html, /id="btn-print-lowtech"[^>]*>Print Low-Tech Board</);
+  const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
+  assert.match(css, /size: letter landscape/);
+  assert.match(css, /body\[data-print="lowtech"\]/);
 });

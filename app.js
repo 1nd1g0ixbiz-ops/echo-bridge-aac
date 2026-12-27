@@ -78,6 +78,25 @@ import {
   exportBackupV4,
   parseBackupAny,
 } from "./v4.js";
+import {
+  V5_KEY,
+  CAREGIVER_HOLD_MS,
+  coreRef,
+  customRef,
+  firstThenChoices,
+  loadV5Settings,
+  saveV5Settings,
+  pruneFirstThen,
+  setFirstThenSlot,
+  swapFirstThen,
+  markFirstDone,
+  resolveFirstThen,
+  firstThenSpeech,
+  holdProgress,
+  buildLowTechBoard,
+  exportBackupV5,
+  parseBackupV5,
+} from "./v5.js";
 import { setSpeechPrefs, listVoices, onVoicesChanged } from "./audio.js";
 
 const STORAGE_KEY = "echobridge_local_logs_v1";
@@ -106,6 +125,9 @@ const state = {
   editingCustomId: null,
   customTiles: loadCustomTiles(localStorage, CUSTOM_TILES_KEY),
   editingTileId: null,
+  v5: null,
+  ftPick: null,
+  caregiverOpen: false,
   tileIcon: "",
   scan: createScanState({ count: 24, intervalMs: 1800 }),
   scanTimer: null,
@@ -317,6 +339,7 @@ function initCoreGrid() {
     btn.className = "core-tile";
     btn.dataset.cat = word.cat;
     btn.dataset.scan = "core";
+    btn.dataset.coreId = word.id;
     btn.dataset.row = String(word.row);
     btn.dataset.col = String(word.col);
     btn.setAttribute("aria-label", word.label);
@@ -325,6 +348,7 @@ function initCoreGrid() {
     bindDwellTile(btn, () => {
       btn.classList.add("pressed");
       setTimeout(() => btn.classList.remove("pressed"), 140);
+      if (assignFirstThenPick(coreRef(word.id))) return;
       handleWordTap(word.label, word.label);
     });
     grid.appendChild(btn);
@@ -973,6 +997,8 @@ function refreshAfterRestore() {
   renderCustomTiles();
   renderCustomTileManager();
   renderPacePresets();
+  renderFirstThen();
+  renderCaregiverLock();
 }
 
 function initCaregiverSettings() {
@@ -984,13 +1010,15 @@ function initCaregiverSettings() {
   });
 
   document.getElementById("btn-backup-export").addEventListener("click", () => {
-    const payload = exportBackupV4({
+    const payload = exportBackupV5({
       customTiles: state.customTiles,
       customWords: state.customWords,
       practice: state.practice,
       speech: state.speech,
       calm: state.access.calm,
       dwellMs: state.access.dwellMs,
+      firstThen: state.v5.firstThen,
+      caregiverLock: state.v5.caregiverLock,
     });
     downloadBlob("echobridge-settings-backup-" + new Date().toISOString().slice(0, 10) + ".json", payload, "application/json");
     setBackupStatus("Backup exported locally.", "ok");
@@ -1003,7 +1031,7 @@ function initCaregiverSettings() {
     if (!file) return;
     try {
       if (file.size > BACKUP_MAX_CHARS) throw new Error("Backup file is too large (limit 512 KB).");
-      const restored = parseBackupAny(await file.text());
+      const restored = parseBackupV5(await file.text());
       state.customWords = restored.customWords;
       persistCustomWords();
       state.practice = restored.practice;
@@ -1016,11 +1044,18 @@ function initCaregiverSettings() {
         state.customTiles = restored.customTiles;
         persistCustomTiles();
       }
+      if (restored.firstThen) state.v5.firstThen = restored.firstThen;
+      if (typeof restored.caregiverLock === "boolean") state.v5.caregiverLock = restored.caregiverLock;
+      state.v5.firstThen = pruneFirstThen(state.v5.firstThen, state.customTiles);
+      persistV5();
+      state.caregiverOpen = false;
       refreshAfterRestore();
       setBackupStatus(
-        restored.version === 4
-          ? "Backup restored locally. Custom words, custom tiles, practice counts, speech pace, calm mode, and dwell delay updated."
-          : "Version 3 backup restored locally. Custom words, practice counts, speech, calm mode, and dwell delay updated. Custom tiles on this device were kept.",
+        restored.version === 5
+          ? "Backup restored locally. Custom words, custom tiles, practice counts, speech pace, calm mode, dwell delay, First-Then board, and caregiver lock updated."
+          : restored.version === 4
+            ? "Version 4 backup restored locally. Custom words, custom tiles, practice counts, speech pace, calm mode, and dwell delay updated. First-Then board and caregiver lock on this device were kept."
+            : "Version 3 backup restored locally. Custom words, practice counts, speech, calm mode, and dwell delay updated. Custom tiles, First-Then board, and caregiver lock on this device were kept.",
         "ok"
       );
       showToast("Restored settings backup locally.");
@@ -1268,6 +1303,7 @@ function scanTargets() {
       ...document.querySelectorAll("#core-grid .core-tile"),
       ...document.querySelectorAll("#custom-tile-grid .custom-tile"),
       ...document.querySelectorAll("#panel-core [data-scan='strip']"),
+      ...[...document.querySelectorAll("#first-then-board [data-scan='first-then']")].filter((el) => el.offsetParent !== null),
     ];
   }
   return [];
@@ -1525,6 +1561,7 @@ function renderCustomTiles() {
     bindDwellTile(btn, () => {
       btn.classList.add("pressed");
       setTimeout(() => btn.classList.remove("pressed"), 140);
+      if (assignFirstThenPick(customRef(tile.id))) return;
       handleWordTap(tile.label, tile.spoken || tile.label);
     });
     grid.appendChild(btn);
@@ -1650,6 +1687,7 @@ function renderCustomTileManager() {
       if (state.editingTileId === tile.id) resetCustomTileForm();
       renderCustomTiles();
       renderCustomTileManager();
+      pruneFirstThenAfterTileChange();
       setCustomTileStatus("Deleted custom tile.", "ok");
     });
     actions.append(edit, del);
@@ -1718,6 +1756,7 @@ function initCustomTiles() {
     resetCustomTileForm();
     renderCustomTiles();
     renderCustomTileManager();
+    renderFirstThen();
   });
 
   document.getElementById("btn-custom-tile-cancel").addEventListener("click", () => {
@@ -1748,9 +1787,11 @@ initLogControls();
 initPractice();
 initCaregiverSettings();
 initCustomTiles();
+initV5();
 initScanAndKeyboard();
 window.addEventListener("beforeprint", () => {
   if (printKind === "summary") buildPrintSummary();
+  else if (printKind === "lowtech") buildLowTechPrint();
   else buildPrintBoard();
 });
 window.addEventListener("afterprint", () => {
@@ -1758,3 +1799,353 @@ window.addEventListener("afterprint", () => {
 });
 registerServiceWorker();
 
+
+// v5 First-Then visual transition board, caregiver settings lock, and low-tech print board.
+
+function persistV5() {
+  state.v5 = saveV5Settings(localStorage, state.v5, state.customTiles, V5_KEY);
+}
+
+function pruneFirstThenAfterTileChange() {
+  if (!state.v5) return;
+  state.v5.firstThen = pruneFirstThen(state.v5.firstThen, state.customTiles);
+  persistV5();
+  renderFirstThen();
+}
+
+function setFirstThenStatus(message) {
+  const el = document.getElementById("ft-status");
+  if (el) el.textContent = message;
+}
+
+function fillFirstThenSelect(select, choices, value) {
+  select.textContent = "";
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = "None";
+  select.appendChild(none);
+  const groups = [
+    ["Core words", choices.filter((c) => c.source === "core")],
+    ["Custom tiles", choices.filter((c) => c.source === "custom")],
+  ];
+  for (const [label, items] of groups) {
+    if (!items.length) continue;
+    const group = document.createElement("optgroup");
+    group.label = label;
+    for (const item of items) {
+      const opt = document.createElement("option");
+      opt.value = item.ref;
+      opt.textContent = item.label;
+      group.appendChild(opt);
+    }
+    select.appendChild(group);
+  }
+  select.value = value || "";
+}
+
+function paintFirstThenSlot(slot, choice, done) {
+  const label = document.getElementById("ft-" + slot + "-label");
+  const icon = document.getElementById("ft-" + slot + "-icon");
+  const box = document.getElementById("ft-slot-" + slot);
+  label.textContent = choice ? choice.label : "Choose a tile";
+  icon.textContent = choice && choice.icon ? choice.icon : "";
+  box.classList.toggle("filled", Boolean(choice));
+  if (slot === "first") {
+    box.classList.toggle("done", Boolean(done));
+    document.getElementById("ft-first-check").hidden = !done;
+  }
+}
+
+function renderFirstThen() {
+  if (!state.v5) return;
+  const r = resolveFirstThen(state.v5.firstThen, state.customTiles);
+  state.v5.firstThen = { firstId: r.firstId, thenId: r.thenId, firstDone: r.firstDone };
+  const choices = firstThenChoices(state.customTiles);
+  fillFirstThenSelect(document.getElementById("ft-first-select"), choices, r.firstId);
+  fillFirstThenSelect(document.getElementById("ft-then-select"), choices, r.thenId);
+  paintFirstThenSlot("first", r.first, r.firstDone);
+  paintFirstThenSlot("then", r.then, false);
+  const doneBtn = document.getElementById("btn-ft-done");
+  doneBtn.setAttribute("aria-pressed", String(r.firstDone));
+  doneBtn.textContent = r.firstDone ? "First Done (checked)" : "First Done";
+  for (const slot of ["first", "then"]) {
+    const btn = document.getElementById("btn-ft-pick-" + slot);
+    btn.setAttribute("aria-pressed", String(state.ftPick === slot));
+    btn.classList.toggle("active", state.ftPick === slot);
+  }
+  document.getElementById("first-then-board").classList.toggle("picking", Boolean(state.ftPick));
+  refreshScanTargets();
+}
+
+function assignFirstThenPick(ref) {
+  if (!state.ftPick || !state.v5) return false;
+  const slot = state.ftPick;
+  state.ftPick = null;
+  state.v5.firstThen = setFirstThenSlot(state.v5.firstThen, slot, ref, state.customTiles);
+  persistV5();
+  renderFirstThen();
+  const r = resolveFirstThen(state.v5.firstThen, state.customTiles);
+  const choice = slot === "first" ? r.first : r.then;
+  setFirstThenStatus((slot === "first" ? "First" : "Then") + " set to " + (choice ? choice.label : "none") + ".");
+  return true;
+}
+
+function toggleFirstThenPick(slot) {
+  state.ftPick = state.ftPick === slot ? null : slot;
+  renderFirstThen();
+  setFirstThenStatus(state.ftPick
+    ? "Tap a Core or Custom tile to set " + (state.ftPick === "first" ? "First" : "Then") + "."
+    : "Pick cancelled.");
+}
+
+function initFirstThen() {
+  document.getElementById("ft-first-select").addEventListener("change", (ev) => {
+    state.ftPick = null;
+    state.v5.firstThen = setFirstThenSlot(state.v5.firstThen, "first", ev.target.value || null, state.customTiles);
+    persistV5();
+    renderFirstThen();
+  });
+  document.getElementById("ft-then-select").addEventListener("change", (ev) => {
+    state.ftPick = null;
+    state.v5.firstThen = setFirstThenSlot(state.v5.firstThen, "then", ev.target.value || null, state.customTiles);
+    persistV5();
+    renderFirstThen();
+  });
+  document.getElementById("btn-ft-pick-first").addEventListener("click", () => toggleFirstThenPick("first"));
+  document.getElementById("btn-ft-pick-then").addEventListener("click", () => toggleFirstThenPick("then"));
+  document.getElementById("btn-ft-clear-first").addEventListener("click", () => {
+    state.v5.firstThen = setFirstThenSlot(state.v5.firstThen, "first", null, state.customTiles);
+    persistV5();
+    renderFirstThen();
+    setFirstThenStatus("First cleared.");
+  });
+  document.getElementById("btn-ft-clear-then").addEventListener("click", () => {
+    state.v5.firstThen = setFirstThenSlot(state.v5.firstThen, "then", null, state.customTiles);
+    persistV5();
+    renderFirstThen();
+    setFirstThenStatus("Then cleared.");
+  });
+  document.getElementById("btn-ft-swap").addEventListener("click", () => {
+    state.v5.firstThen = swapFirstThen(state.v5.firstThen, state.customTiles);
+    persistV5();
+    renderFirstThen();
+    setFirstThenStatus("First and Then swapped.");
+  });
+  document.getElementById("btn-ft-speak").addEventListener("click", () => {
+    const text = firstThenSpeech(state.v5.firstThen, state.customTiles);
+    if (!text) {
+      setFirstThenStatus("Choose both a First tile and a Then tile to speak.");
+      return;
+    }
+    // Saved speech rate applies through the shared speak path.
+    speak(text);
+    setFirstThenStatus("Speaking: " + text);
+  });
+  document.getElementById("btn-ft-done").addEventListener("click", () => {
+    if (!state.v5.firstThen.firstId) {
+      setFirstThenStatus("Choose a First tile before marking it done.");
+      return;
+    }
+    state.v5.firstThen = markFirstDone(state.v5.firstThen, state.customTiles);
+    persistV5();
+    renderFirstThen();
+    setFirstThenStatus("First is done. Now it is time for Then.");
+  });
+  document.getElementById("first-then-board").addEventListener("toggle", () => refreshScanTargets());
+  renderFirstThen();
+}
+
+// Caregiver settings lock. When on, the settings body stays hidden until the Settings button is held for 2 seconds.
+const hold = { timer: null, raf: null, start: 0, active: false, key: null };
+
+function setHoldVisual(progress) {
+  const btn = document.getElementById("btn-caregiver-settings");
+  const fill = document.getElementById("caregiver-hold-fill");
+  btn.style.setProperty("--hold", String(progress));
+  fill.style.width = Math.round(progress * 100) + "%";
+  btn.classList.toggle("holding", progress > 0 && progress < 1);
+}
+
+function cancelHold() {
+  if (hold.timer) clearTimeout(hold.timer);
+  if (hold.raf) cancelAnimationFrame(hold.raf);
+  hold.timer = null;
+  hold.raf = null;
+  hold.active = false;
+  hold.key = null;
+  setHoldVisual(0);
+}
+
+function tickHold() {
+  if (!hold.active) return;
+  setHoldVisual(holdProgress(performance.now() - hold.start));
+  hold.raf = requestAnimationFrame(tickHold);
+}
+
+function startHold(key) {
+  if (hold.active || state.caregiverOpen) return;
+  hold.active = true;
+  hold.key = key;
+  hold.start = performance.now();
+  setHoldVisual(0.001);
+  hold.timer = setTimeout(() => {
+    hold.timer = null;
+    hold.active = false;
+    if (hold.raf) cancelAnimationFrame(hold.raf);
+    hold.raf = null;
+    setHoldVisual(1);
+    openCaregiverSettings();
+  }, CAREGIVER_HOLD_MS);
+  hold.raf = requestAnimationFrame(tickHold);
+}
+
+function openCaregiverSettings() {
+  state.caregiverOpen = true;
+  renderCaregiverLock();
+  const body = document.getElementById("caregiver-settings-body");
+  const focusable = body.querySelector("select, button, input");
+  if (focusable) focusable.focus();
+}
+
+function renderCaregiverLock() {
+  if (!state.v5) return;
+  const locked = state.v5.caregiverLock;
+  const bar = document.getElementById("caregiver-lock-bar");
+  const body = document.getElementById("caregiver-settings-body");
+  const btn = document.getElementById("btn-caregiver-settings");
+  const toggle = document.getElementById("caregiver-lock-toggle");
+  const close = document.getElementById("btn-caregiver-close");
+  toggle.checked = locked;
+  const showBody = !locked || state.caregiverOpen;
+  body.hidden = !showBody;
+  bar.hidden = !locked || state.caregiverOpen;
+  close.hidden = !(locked && state.caregiverOpen);
+  btn.setAttribute("aria-expanded", String(showBody));
+  if (!locked) state.caregiverOpen = false;
+}
+
+function initCaregiverLock() {
+  const btn = document.getElementById("btn-caregiver-settings");
+  btn.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    ev.preventDefault();
+    startHold("pointer");
+  });
+  for (const type of ["pointerup", "pointerleave", "pointercancel"]) {
+    btn.addEventListener(type, () => {
+      if (hold.active && hold.key === "pointer") cancelHold();
+    });
+  }
+  btn.addEventListener("click", (ev) => {
+    // A plain click never opens locked settings.
+    ev.preventDefault();
+  });
+  btn.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    ev.preventDefault();
+    if (ev.repeat) return;
+    startHold("key");
+  });
+  btn.addEventListener("keyup", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    ev.preventDefault();
+    if (hold.active && hold.key === "key") cancelHold();
+  });
+  btn.addEventListener("blur", () => {
+    if (hold.active) cancelHold();
+  });
+  btn.addEventListener("contextmenu", (ev) => ev.preventDefault());
+
+  document.getElementById("caregiver-lock-toggle").addEventListener("change", (ev) => {
+    state.v5.caregiverLock = ev.target.checked === true;
+    persistV5();
+    // Keep settings open for this visit so the caregiver can finish. The lock applies on the next visit or reload.
+    state.caregiverOpen = state.v5.caregiverLock;
+    renderCaregiverLock();
+    showToast(state.v5.caregiverLock ? "Caregiver lock on. Settings will need a 2-second hold." : "Caregiver lock off.");
+  });
+
+  document.getElementById("btn-caregiver-close").addEventListener("click", () => {
+    state.caregiverOpen = false;
+    renderCaregiverLock();
+    document.getElementById("btn-caregiver-settings").focus();
+  });
+
+  // Leaving the Guided Practice tab closes unlocked-by-hold settings, so the next visit needs the hold again.
+  document.querySelectorAll(".tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      if (tab.dataset.tab === "practice") return;
+      if (state.v5 && state.v5.caregiverLock && state.caregiverOpen) {
+        state.caregiverOpen = false;
+        renderCaregiverLock();
+      }
+    });
+  });
+  renderCaregiverLock();
+}
+
+function buildLowTechPrint() {
+  const root = document.getElementById("print-board");
+  root.textContent = "";
+  document.body.dataset.print = "lowtech";
+  const model = buildLowTechBoard(state.customTiles);
+  const page = document.createElement("section");
+  page.className = "print-page print-lowtech-page";
+  const h1 = document.createElement("h1");
+  h1.className = "print-title";
+  h1.textContent = model.title;
+  const sub = document.createElement("p");
+  sub.className = "print-sub";
+  sub.textContent = model.subtitle;
+  const grid = document.createElement("div");
+  grid.className = "print-core-grid print-lowtech-core";
+  for (const word of model.core) {
+    const cell = document.createElement("div");
+    cell.className = "print-cell";
+    cell.style.gridRow = String(word.row + 1);
+    cell.style.gridColumn = String(word.col + 1);
+    const label = document.createElement("span");
+    label.textContent = word.label;
+    const cat = document.createElement("span");
+    cat.className = "print-cat";
+    cat.textContent = word.cat;
+    cell.append(label, cat);
+    grid.appendChild(cell);
+  }
+  page.append(h1, sub, grid);
+  if (model.custom.length) {
+    const h2 = document.createElement("h2");
+    h2.className = "print-summary-heading";
+    h2.textContent = model.customHeading;
+    const grid2 = document.createElement("div");
+    grid2.className = "print-lowtech-custom";
+    for (const tile of model.custom) {
+      const cell = document.createElement("div");
+      cell.className = "print-cell print-lowtech-cell";
+      if (tile.icon) {
+        const icon = document.createElement("span");
+        icon.className = "print-icon";
+        icon.textContent = tile.icon;
+        cell.appendChild(icon);
+      }
+      const label = document.createElement("span");
+      label.textContent = tile.label;
+      cell.appendChild(label);
+      grid2.appendChild(cell);
+    }
+    page.append(h2, grid2);
+  }
+  root.appendChild(page);
+}
+
+function initV5() {
+  state.v5 = loadV5Settings(localStorage, state.customTiles, V5_KEY);
+  state.caregiverOpen = false;
+  initFirstThen();
+  initCaregiverLock();
+  document.getElementById("btn-print-lowtech").addEventListener("click", () => {
+    printKind = "lowtech";
+    buildLowTechPrint();
+    window.print();
+  });
+}

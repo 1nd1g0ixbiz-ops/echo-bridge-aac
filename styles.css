@@ -769,3 +769,170 @@ body.scan-active { cursor: pointer; }
   border-color: var(--primary);
   outline: 2px solid var(--primary);
 }
+
+/* v5 First-Then visual transition board, caregiver settings lock, and low-tech print board */
+.first-then {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.first-then-summary {
+  cursor: pointer;
+  font-weight: 800;
+  font-size: 1rem;
+  min-height: 32px;
+}
+.first-then-body { margin-top: 10px; }
+.first-then-slots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+}
+.first-then-slot {
+  position: relative;
+  flex: 1 1 160px;
+  min-width: 0;
+  min-height: 84px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px;
+  border: 2px dashed var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.first-then-slot.filled { border-style: solid; }
+.first-then-slot.done {
+  border-style: solid;
+  border-color: var(--success);
+  opacity: 0.85;
+}
+.first-then-tag {
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.first-then-icon { font-size: 1.4rem; line-height: 1; }
+.first-then-icon:empty { display: none; }
+.first-then-label { font-size: 1.25rem; font-weight: 800; }
+.first-then-check {
+  font-size: 0.8rem;
+  font-weight: 800;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 2px solid var(--success);
+  color: var(--success);
+}
+.first-then-check::before { content: "\2713 "; }
+.first-then-arrow { align-self: center; font-size: 1.6rem; font-weight: 800; }
+.first-then-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+.first-then-pickers label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.first-then-pickers select {
+  min-height: 44px;
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  padding: 6px 8px;
+  font: inherit;
+}
+.first-then-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.first-then-actions .btn { min-height: 44px; }
+.first-then.picking .first-then-slot { outline: 2px dashed var(--primary); outline-offset: 2px; }
+#first-then-board .btn.active { outline: 3px solid var(--primary); outline-offset: 1px; }
+
+.caregiver-lock-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+.caregiver-lock-bar[hidden] { display: none; }
+.hold-btn {
+  --hold: 0;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hold-ring {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: conic-gradient(currentColor calc(var(--hold) * 360deg), transparent 0);
+  -webkit-mask: radial-gradient(circle, transparent 8px, #000 9px);
+  mask: radial-gradient(circle, transparent 8px, #000 9px);
+  border: 2px solid currentColor;
+  box-sizing: border-box;
+}
+.hold-track {
+  flex: 1 1 120px;
+  max-width: 220px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.hold-fill {
+  display: block;
+  width: 0%;
+  height: 100%;
+  background: var(--primary);
+}
+:root[data-calm="on"] .hold-btn.holding { outline: 3px solid var(--primary); }
+
+@media print {
+  body[data-print="lowtech"] .print-lowtech-core {
+    height: 118mm;
+    grid-template-rows: repeat(4, 1fr);
+  }
+  body[data-print="lowtech"] .print-lowtech-core .print-cell { min-height: 0; font-size: 14pt; }
+  body[data-print="lowtech"] .print-title { margin-bottom: 3mm; }
+  body[data-print="lowtech"] .print-sub { margin-bottom: 3mm; }
+  .print-lowtech-custom {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 2.5mm;
+  }
+  .print-lowtech-cell {
+    min-height: 18mm;
+    font-size: 12pt;
+    border-width: 2pt;
+    padding: 1mm;
+  }
+  .print-lowtech-cell .print-icon { font-size: 13pt; }
+}
