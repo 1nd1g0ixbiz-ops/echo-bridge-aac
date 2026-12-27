@@ -785,15 +785,15 @@ body.scan-active { cursor: pointer; }
   min-height: 32px;
 }
 .first-then-body { margin-top: 10px; }
+/* v5.1: one row at every width, so First and Then stay side by side, equal width, and equal height on phones. */
 .first-then-slots {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: stretch;
   gap: 10px;
 }
 .first-then-slot {
   position: relative;
-  flex: 1 1 160px;
   min-width: 0;
   min-height: 84px;
   display: flex;
@@ -935,4 +935,58 @@ body.scan-active { cursor: pointer; }
     padding: 1mm;
   }
   .print-lowtech-cell .print-icon { font-size: 13pt; }
+}
+
+/* v5.1 Quick Phrases self-advocacy strip. Sits below the locked core grid, so core positions never move. */
+.quick-phrases {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.quick-phrases-summary {
+  cursor: pointer;
+  font-weight: 800;
+  font-size: 1rem;
+  min-height: 32px;
+}
+.quick-phrases-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.quick-phrase {
+  flex: 1 1 140px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 2px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.quick-phrase.scan-highlight,
+[data-scan="first-then"].scan-highlight {
+  outline: 5px solid #facc15;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 8px #111827;
+  z-index: 1;
+}
+[data-contrast="high"] .quick-phrase.scan-highlight,
+[data-contrast="high"] [data-scan="first-then"].scan-highlight {
+  outline: 6px solid #ffff00;
+  background: #1a1a00;
+}
+:root[data-calm="on"] .quick-phrase { box-shadow: none; }
+@media (max-width: 420px) {
+  .quick-phrase { flex-basis: calc(50% - 4px); }
+}
+@media print {
+  .quick-phrases { display: none; }
 }

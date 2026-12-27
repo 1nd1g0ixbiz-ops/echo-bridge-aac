@@ -227,7 +227,7 @@ test("print stylesheet hides interactive chrome and lays out a landscape backup 
 
 test("service worker precaches every runtime file and every listed asset exists", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.match(sw, /echobridge-v6/);
+  assert.match(sw, /echobridge-v7/);
   const listed = [...sw.matchAll(/"(\.\/?[^"]*)"/g)].map((m) => m[1]);
   assert.ok(listed.length >= 8);
   for (const asset of listed) {
@@ -513,7 +513,7 @@ test("dwell delay accepts only 0, 200, 400, 700 ms and defaults to instant", () 
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
   assert.match(css, /\.dwell-holding::after/);
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
-  assert.equal([...app.matchAll(/bindDwellTile\(btn, \(\) =>/g)].length, 3, "Core, Fringe, and custom tiles use dwell");
+  assert.equal([...app.matchAll(/bindDwellTile\(btn, \(\) =>/g)].length, 4, "Core, Fringe, custom tiles, and Quick Phrases use dwell");
 });
 
 test("settings backup exports a versioned file and restores it exactly", () => {
@@ -615,9 +615,9 @@ test("practice summary lists deck counts, custom word count, settings, and date 
   assert.match(app, /function buildPrintSummary/);
 });
 
-test("service worker cache is echobridge-v6 and precaches v3.js and v5.js", () => {
+test("service worker cache is echobridge-v7 and precaches v3.js and v5.js", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.match(sw, /echobridge-v6/);
+  assert.match(sw, /echobridge-v7/);
   assert.doesNotMatch(sw, /echobridge-v3/);
   assert.match(sw, /"\.\/v3\.js"/);
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
@@ -974,4 +974,56 @@ test("v5 low-tech print board keeps the locked core layout and lists custom tile
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
   assert.match(css, /size: letter landscape/);
   assert.match(css, /body\[data-print="lowtech"\]/);
+});
+
+import { QUICK_PHRASES, quickPhraseById, slowEchoSource } from "./v51.js";
+
+test("v5.1 Quick Phrases define the six fixed self-advocacy phrases in order", () => {
+  assert.deepEqual(QUICK_PHRASES.map((p) => p.text), [
+    "I need a break",
+    "Too loud",
+    "All done",
+    "Help please",
+    "Water please",
+    "Wait please",
+  ]);
+  assert.equal(new Set(QUICK_PHRASES.map((p) => p.id)).size, 6);
+  assert.ok(Object.isFrozen(QUICK_PHRASES));
+  assert.ok(QUICK_PHRASES.every((p) => Object.isFrozen(p)));
+  assert.equal(quickPhraseById("water").text, "Water please");
+  assert.equal(quickPhraseById("missing"), null);
+  assert.equal(quickPhraseById(null), null);
+  assert.equal(quickPhraseById("__proto__"), null);
+});
+
+test("v5.1 Slow Echo replays a tapped Quick Phrase, then returns to the strip after the strip changes", () => {
+  assert.equal(slowEchoSource("I want", "Water please", true), "Water please");
+  assert.equal(slowEchoSource("", "Too loud", true), "Too loud");
+  assert.equal(slowEchoSource("I want", "", true), "I want");
+  assert.equal(slowEchoSource("I want", "Water please", false), "I want");
+  assert.equal(slowEchoSource("", "Help", false), "Help");
+  assert.equal(slowEchoSource("", "", false), "");
+  assert.equal(slowEchoSource("I want", "Water please", "yes"), "I want");
+});
+
+test("v5.1 Quick Phrases strip sits below the locked core grid and joins dwell and scan", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const gridAt = html.indexOf('id="core-grid"');
+  const quickAt = html.indexOf('id="quick-phrases"');
+  assert.ok(gridAt > 0 && quickAt > gridAt, "Quick Phrases must come after the core grid");
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.match(app, /btn\.dataset\.scan = "quick"/);
+  assert.match(app, /bindDwellTile\(btn, \(\) => speakQuickPhrase\(phrase\.id\)\)/);
+  assert.match(app, /#quick-phrases-list \.quick-phrase/);
+  const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
+  assert.match(sw, /"\.\/v51\.js"/);
+});
+
+test("v5.1 First-Then slots stay in one equal-width row at every width", () => {
+  const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
+  const block = css.slice(css.indexOf(".first-then-slots {"));
+  const rule = block.slice(0, block.indexOf("}"));
+  assert.match(rule, /display: grid/);
+  assert.match(rule, /grid-template-columns: minmax\(0, 1fr\) auto minmax\(0, 1fr\)/);
+  assert.doesNotMatch(rule, /flex-wrap/);
 });

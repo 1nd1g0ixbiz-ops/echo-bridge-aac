@@ -9,6 +9,7 @@ import {
   exportLogsToCsv,
   validateImportPayload,
 } from "./core.js";
+import { QUICK_PHRASES, quickPhraseById, slowEchoSource } from "./v51.js";
 import { playAmMtTone, speakText, startMicMonitor, stopMicMonitor } from "./audio.js";
 import {
   CUSTOM_COLORS,
@@ -74,7 +75,6 @@ import {
   paceForRate,
   rateForPace,
   slowEchoRate,
-  slowEchoText,
   exportBackupV4,
   parseBackupAny,
 } from "./v4.js";
@@ -110,6 +110,7 @@ const SOFT_ECHO_VOLUME = 0.35;
 const state = {
   phrase: [],
   lastSpoken: "",
+  slowEchoPreferLast: false,
   speech: loadSpeechSettings(localStorage, SPEECH_KEY),
   practice: loadPracticeProgress(localStorage, PRACTICE_KEY),
   practiceDeck: PRACTICE_DECKS[0].id,
@@ -370,13 +371,13 @@ function initCoreGrid() {
   });
 
   document.getElementById("btn-slow-echo").addEventListener("click", () => {
-    const text = slowEchoText(stripSpeech(state.phrase), state.lastSpoken);
+    const text = slowEchoSource(stripSpeech(state.phrase), state.lastSpoken, state.slowEchoPreferLast);
     if (!text) {
       showToast("Nothing to echo yet. Tap a tile first.");
       return;
     }
     // Fixed slow modeling pace. The saved speech rate is not changed.
-    speak(text, { rate: slowEchoRate() });
+    speak(text, { rate: slowEchoRate(), slowEcho: true });
   });
 
   document.getElementById("btn-send-echo").addEventListener("click", () => {
@@ -388,6 +389,7 @@ function initCoreGrid() {
   document.getElementById("btn-backspace").addEventListener("click", () => {
     state.phrase = backspaceStrip(state.phrase);
     renderPhrase();
+    state.slowEchoPreferLast = false;
   });
 
   initSpeakMode();
@@ -395,6 +397,7 @@ function initCoreGrid() {
   document.getElementById("btn-clear-phrase").addEventListener("click", () => {
     state.phrase = [];
     renderPhrase();
+    state.slowEchoPreferLast = false;
   });
 }
 
@@ -685,12 +688,17 @@ function speak(text, opts = {}) {
   const clean = String(text || "").trim();
   if (!clean) return;
   speakText(clean, opts);
-  if (!opts.soft) state.lastSpoken = clean;
+  if (!opts.soft) {
+    state.lastSpoken = clean;
+    // Any new full utterance other than a Quick Phrase returns Slow Echo to its usual strip-first choice.
+    if (!opts.quickPhrase && !opts.slowEcho) state.slowEchoPreferLast = false;
+  }
 }
 
 // Core and Fringe taps share one rule: Instant Speak speaks every word, Build Phrase adds it to the strip.
 function handleWordTap(label, spoken, contour = null) {
   state.phrase = appendStrip(state.phrase, { label, spoken });
+  state.slowEchoPreferLast = false;
   renderPhrase();
   const outcome = tapOutcome(state.speech.mode, state.speech.echoWords);
   if (outcome.speak === "none") return;
@@ -1295,6 +1303,12 @@ function scanIsOnFringe() {
   return activePanelName() === "fringe";
 }
 
+// A collapsed details board hides its controls, but Chrome can still report an offsetParent for them.
+function scanVisible(el) {
+  if (typeof el.checkVisibility === "function") return el.checkVisibility();
+  return el.offsetParent !== null;
+}
+
 function scanTargets() {
   const name = activePanelName();
   if (name === "fringe") return [...document.querySelectorAll("#fringe-grid .fringe-tile")];
@@ -1302,8 +1316,9 @@ function scanTargets() {
     return [
       ...document.querySelectorAll("#core-grid .core-tile"),
       ...document.querySelectorAll("#custom-tile-grid .custom-tile"),
+      ...[...document.querySelectorAll("#quick-phrases-list .quick-phrase")].filter(scanVisible),
       ...document.querySelectorAll("#panel-core [data-scan='strip']"),
-      ...[...document.querySelectorAll("#first-then-board [data-scan='first-then']")].filter((el) => el.offsetParent !== null),
+      ...[...document.querySelectorAll("#first-then-board [data-scan='first-then']")].filter(scanVisible),
     ];
   }
   return [];
@@ -1788,6 +1803,7 @@ initPractice();
 initCaregiverSettings();
 initCustomTiles();
 initV5();
+initQuickPhrases();
 initScanAndKeyboard();
 window.addEventListener("beforeprint", () => {
   if (printKind === "summary") buildPrintSummary();
@@ -2148,4 +2164,29 @@ function initV5() {
     buildLowTechPrint();
     window.print();
   });
+}
+
+// v5.1 Quick Phrases: each button speaks its fixed phrase at the saved speech rate.
+function speakQuickPhrase(id) {
+  const phrase = quickPhraseById(id);
+  if (!phrase) return;
+  speak(phrase.text, { quickPhrase: true });
+  state.slowEchoPreferLast = true;
+}
+
+function initQuickPhrases() {
+  const list = document.getElementById("quick-phrases-list");
+  if (!list) return;
+  for (const phrase of QUICK_PHRASES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "quick-phrase";
+    btn.dataset.quickPhrase = phrase.id;
+    btn.dataset.scan = "quick";
+    btn.textContent = phrase.text;
+    bindDwellTile(btn, () => speakQuickPhrase(phrase.id));
+    list.appendChild(btn);
+  }
+  const board = document.getElementById("quick-phrases");
+  if (board) board.addEventListener("toggle", () => refreshScanTargets());
 }
