@@ -1,7 +1,7 @@
 {
   "name": "EchoBridge Speech-Motor AAC",
   "short_name": "EchoBridge",
-  "description": "Offline-first, zero-cloud AAC communication board with a locked core grid, caregiver custom words, switch scanning, and a printable backup board.",
+  "description": "Offline-first, zero-cloud AAC communication board with a locked core grid, caregiver custom words, switch scanning, a sentence strip, local voice controls, caregiver guided practice, and a printable backup board.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

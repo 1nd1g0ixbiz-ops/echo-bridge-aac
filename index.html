@@ -26,10 +26,19 @@
         <span>State</span>
         <select id="global-arousal" aria-label="Current arousal state"></select>
       </label>
-      <label class="control-pill" title="Speech model rate">
-        <span>Rate <strong id="rate-readout">0.85x</strong></span>
-        <input id="speech-rate" type="range" min="0.6" max="1.05" step="0.05" value="0.85" />
+      <label class="control-pill" title="Speech voice (local device voices only)">
+        <span>Voice</span>
+        <select id="voice-picker" aria-label="Speech voice"><option value="">System default voice</option></select>
       </label>
+      <label class="control-pill" title="Speech model rate">
+        <span>Rate <strong id="rate-readout">0.95x</strong></span>
+        <input id="speech-rate" type="range" min="0.6" max="1.3" step="0.05" value="0.95" aria-label="Speech rate" />
+      </label>
+      <label class="control-pill" title="Speech model pitch">
+        <span>Pitch <strong id="pitch-readout">1.00</strong></span>
+        <input id="speech-pitch" type="range" min="0.8" max="1.2" step="0.05" value="1" aria-label="Speech pitch" />
+      </label>
+      <button id="btn-test-voice" class="btn btn-ghost" type="button">Test Voice</button>
       <button id="theme-toggle" class="btn btn-ghost" type="button">Light Mode</button>
       <button id="contrast-toggle" class="btn btn-ghost" type="button" aria-pressed="false">High Contrast</button>
       <button id="motion-toggle" class="btn btn-ghost" type="button" aria-pressed="false">Reduce Motion</button>
@@ -43,20 +52,33 @@
     <button class="tab" role="tab" aria-selected="false" data-tab="ammt">3. AMMT Rhythm</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="dttc">4. Echo Bridge</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="log">5. Readiness Log</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="practice">6. Guided Practice</button>
   </nav>
 
   <main class="stage">
     <!-- TAB 1: MOTOR-PLAN CORE GRID -->
     <section id="panel-core" class="panel active" role="tabpanel">
-      <div class="phrase-bar" aria-live="polite">
-        <div id="phrase-tokens" class="phrase-tokens">
-          <span class="phrase-placeholder">Tap core words below to speak or build a phrase...</span>
+      <div class="sentence-strip" role="group" aria-label="Sentence strip and phrase builder">
+        <div class="strip-mode" role="group" aria-label="Speak mode">
+          <button id="btn-mode-instant" class="btn mode-btn" type="button" data-scan="strip" aria-pressed="true">Instant Speak</button>
+          <button id="btn-mode-build" class="btn mode-btn" type="button" data-scan="strip" aria-pressed="false">Build Phrase</button>
+          <label class="echo-toggle" id="echo-toggle-wrap">
+            <input id="echo-words" type="checkbox" checked />
+            <span>Echo each word softly</span>
+          </label>
+          <span id="strip-mode-note" class="micro-note" aria-live="polite">Instant Speak: each tapped word is spoken right away.</span>
         </div>
-        <div class="phrase-actions">
-          <button id="btn-speak-phrase" class="btn btn-primary" type="button">Speak Phrase</button>
-          <button id="btn-send-echo" class="btn btn-accent" type="button">Practice in Echo Bridge</button>
-          <button id="btn-backspace" class="btn btn-ghost" type="button">Back</button>
-          <button id="btn-clear-phrase" class="btn btn-ghost" type="button">Clear</button>
+        <div class="phrase-bar" aria-live="polite">
+          <div id="phrase-tokens" class="phrase-tokens">
+            <span class="phrase-placeholder">Tap core words below to speak or build a phrase...</span>
+          </div>
+          <div class="phrase-actions">
+            <button id="btn-speak-phrase" class="btn btn-primary" type="button" data-scan="strip">Speak Strip</button>
+            <button id="btn-backspace" class="btn btn-ghost" type="button" data-scan="strip">Backspace</button>
+            <button id="btn-clear-phrase" class="btn btn-ghost" type="button" data-scan="strip">Clear</button>
+            <button id="btn-repeat-last" class="btn btn-ghost" type="button" data-scan="strip">Repeat Last</button>
+            <button id="btn-send-echo" class="btn btn-accent" type="button" data-scan="strip">Practice in Echo Bridge</button>
+          </div>
         </div>
       </div>
 
@@ -290,6 +312,27 @@
           </table>
         </div>
       </div>
+    </section>
+
+    <!-- TAB 6: CAREGIVER GUIDED PRACTICE -->
+    <section id="panel-practice" class="panel" role="tabpanel">
+      <div class="card practice-head">
+        <h2>Caregiver Guided Practice</h2>
+        <p class="helper-note">
+          Four generic practice decks that follow an early Verbal Behaviour progression: requesting, sound imitation, naming, then turn-taking and responses.
+          Tap a card to hear the model. Counts stay on this device only.
+        </p>
+        <div class="practice-toolbar">
+          <div id="practice-deck-tabs" class="practice-deck-tabs" role="group" aria-label="Practice decks"></div>
+          <div class="export-actions">
+            <span id="practice-totals" class="micro-note" aria-live="polite"></span>
+            <button id="btn-practice-export" class="btn btn-ghost" type="button">Export Progress (JSON)</button>
+            <button id="btn-practice-reset" class="btn btn-danger" type="button">Reset Progress</button>
+          </div>
+        </div>
+        <p id="practice-deck-goal" class="helper-note"></p>
+      </div>
+      <div id="practice-cards" class="practice-cards" aria-live="polite"></div>
     </section>
   </main>
 

@@ -358,7 +358,8 @@ body {
   margin: 0 0 12px;
 }
 .core-tile.scan-highlight,
-.fringe-tile.scan-highlight {
+.fringe-tile.scan-highlight,
+[data-scan="strip"].scan-highlight {
   outline: 5px solid #facc15;
   outline-offset: 3px;
   box-shadow: 0 0 0 8px #111827;
@@ -442,7 +443,8 @@ body.scan-active { cursor: pointer; }
   background: #000000;
 }
 [data-contrast="high"] .core-tile.scan-highlight,
-[data-contrast="high"] .fringe-tile.scan-highlight {
+[data-contrast="high"] .fringe-tile.scan-highlight,
+[data-contrast="high"] [data-scan="strip"].scan-highlight {
   outline: 6px solid #ffff00;
   background: #1a1a00;
 }
@@ -454,6 +456,73 @@ body.scan-active { cursor: pointer; }
   transition: none !important;
   scroll-behavior: auto !important;
 }
+
+
+/* v2 sentence strip */
+.sentence-strip { margin-bottom: 10px; }
+.sentence-strip .phrase-bar { margin-bottom: 0; }
+.strip-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.mode-btn[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-text);
+  border-color: var(--primary);
+}
+.echo-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+.echo-toggle[hidden] { display: none; }
+#voice-picker { max-width: 220px; }
+
+/* v2 guided practice */
+.practice-head { margin-bottom: 12px; }
+.practice-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.practice-deck-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.deck-btn.active {
+  background: var(--primary);
+  color: var(--primary-text);
+  border-color: var(--primary);
+}
+.practice-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.practice-card { display: flex; flex-direction: column; gap: 10px; }
+.practice-model {
+  min-height: 120px;
+  border-radius: 14px;
+  border: 2px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+}
+.practice-model:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.practice-cue { font-size: 2rem; font-weight: 800; }
+.practice-hint { font-size: 0.8rem; color: var(--muted); }
+.practice-tip { margin: 0; font-size: 0.92rem; }
+.practice-counts { display: flex; flex-wrap: wrap; gap: 8px; }
+.practice-counts .btn { flex: 1; }
 
 .print-board { display: none; }
 

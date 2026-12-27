@@ -4,7 +4,6 @@ import {
   DTTC_STAGES,
   AROUSAL_STATES,
   ATTEMPT_OUTCOMES,
-  appendToPhrase,
   createLogEntry,
   computeReadinessStats,
   exportLogsToCsv,
@@ -34,14 +33,38 @@ import {
   setScanCount,
   moveFocus,
 } from "./scan.js";
+import {
+  PRACTICE_DECKS,
+  appendStrip,
+  backspaceStrip,
+  stripLabels,
+  stripSpeech,
+  tapOutcome,
+  loadSpeechSettings,
+  saveSpeechSettings,
+  scaledRate,
+  bumpPractice,
+  practiceTotals,
+  loadPracticeProgress,
+  savePracticeProgress,
+  exportPracticeProgress,
+  emptyPracticeProgress,
+} from "./v2.js";
+import { setSpeechPrefs, listVoices, onVoicesChanged } from "./audio.js";
 
 const STORAGE_KEY = "echobridge_local_logs_v1";
 const CUSTOM_KEY = "echobridge_custom_words_v1";
 const PREFS_KEY = "echobridge_prefs_v1";
+const SPEECH_KEY = "echobridge_speech_v2";
+const PRACTICE_KEY = "echobridge_practice_v2";
+const SOFT_ECHO_VOLUME = 0.35;
 
 const state = {
   phrase: [],
-  rate: 0.85,
+  lastSpoken: "",
+  speech: loadSpeechSettings(localStorage, SPEECH_KEY),
+  practice: loadPracticeProgress(localStorage, PRACTICE_KEY),
+  practiceDeck: PRACTICE_DECKS[0].id,
   arousal: "calm",
   activeAmMt: AMMT_PHRASES[0],
   amMtBpm: AMMT_PHRASES[0].bpm,
@@ -169,12 +192,7 @@ function initTopbar() {
     state.arousal = arousalSel.value;
   });
 
-  const rateInput = document.getElementById("speech-rate");
-  const rateReadout = document.getElementById("rate-readout");
-  rateInput.addEventListener("input", () => {
-    state.rate = Number(rateInput.value);
-    rateReadout.textContent = `${state.rate.toFixed(2)}x`;
-  });
+  initSpeechControls();
 
   applyPrefs();
   document.getElementById("theme-toggle").addEventListener("click", () => {
@@ -229,7 +247,7 @@ function renderPhrase() {
     wrap.innerHTML = '<span class="phrase-placeholder">Tap core words below to speak or build a phrase...</span>';
     return;
   }
-  state.phrase.forEach((word) => {
+  stripLabels(state.phrase).forEach((word) => {
     const chip = document.createElement("span");
     chip.className = "phrase-chip";
     chip.textContent = word;
@@ -253,30 +271,38 @@ function initCoreGrid() {
     btn.addEventListener("click", () => {
       btn.classList.add("pressed");
       setTimeout(() => btn.classList.remove("pressed"), 140);
-      state.phrase = appendToPhrase(state.phrase, word.label);
-      renderPhrase();
-      speakText(word.label, { rate: state.rate });
+      handleWordTap(word.label, word.label);
     });
     grid.appendChild(btn);
   });
 
   document.getElementById("btn-speak-phrase").addEventListener("click", () => {
-    const full = state.phrase.join(" ");
+    const full = stripSpeech(state.phrase);
     if (!full) return;
-    speakText(full, { rate: state.rate });
+    speak(full);
     recordAttempt(full, "core", "aac");
   });
 
+  document.getElementById("btn-repeat-last").addEventListener("click", () => {
+    if (!state.lastSpoken) {
+      showToast("Nothing spoken yet.");
+      return;
+    }
+    speak(state.lastSpoken);
+  });
+
   document.getElementById("btn-send-echo").addEventListener("click", () => {
-    const full = state.phrase.join(" ") || "Water";
+    const full = stripLabels(state.phrase).join(" ") || "Water";
     document.getElementById("dttc-target-input").value = full;
     document.querySelector('.tab[data-tab="dttc"]').click();
   });
 
   document.getElementById("btn-backspace").addEventListener("click", () => {
-    state.phrase = state.phrase.slice(0, -1);
+    state.phrase = backspaceStrip(state.phrase);
     renderPhrase();
   });
+
+  initSpeakMode();
 
   document.getElementById("btn-clear-phrase").addEventListener("click", () => {
     state.phrase = [];
@@ -359,7 +385,7 @@ function initAmMt() {
       }, idx * beatMs);
     });
     setTimeout(() => {
-      speakText(p.text, { rate: Math.min(state.rate, 0.8) });
+      speak(p.text, { rate: Math.min(state.speech.rate, 0.8) });
     }, p.contour.length * beatMs + 160);
   });
 
@@ -432,8 +458,8 @@ function initDttc() {
       } else {
         ring.className = "breath-ring listen";
         label.textContent = stageObj.id === "simultaneous" ? `Together: "${target}"` : `Listen: "${target}"`;
-        speakText(target, {
-          rate: stageObj.rate,
+        speak(target, {
+          rate: scaledRate(state.speech.rate, stageObj.rate),
           onEnd: () => {
             ring.className = "breath-ring echo";
             label.textContent = "Your Echo Window";
@@ -567,18 +593,225 @@ function registerServiceWorker() {
 }
 
 
-function speakCustomWord(word) {
-  const pitches = contourToPitches(word.contour);
-  if (pitches) {
+function speak(text, opts = {}) {
+  const clean = String(text || "").trim();
+  if (!clean) return;
+  speakText(clean, opts);
+  if (!opts.soft) state.lastSpoken = clean;
+}
+
+// Core and Fringe taps share one rule: Instant Speak speaks every word, Build Phrase adds it to the strip.
+function handleWordTap(label, spoken, contour = null) {
+  state.phrase = appendStrip(state.phrase, { label, spoken });
+  renderPhrase();
+  const outcome = tapOutcome(state.speech.mode, state.speech.echoWords);
+  if (outcome.speak === "none") return;
+  const soft = outcome.speak === "soft";
+  const say = () => speak(spoken || label, soft ? { volume: SOFT_ECHO_VOLUME, soft: true } : {});
+  const pitches = contourToPitches(contour);
+  if (pitches && !soft) {
     pitches.forEach((pitch, idx) => {
       setTimeout(() => playAmMtTone(pitch, 0.28), idx * 320);
     });
-    setTimeout(() => speakText(word.spoken || word.label, { rate: state.rate }), pitches.length * 320 + 80);
+    setTimeout(say, pitches.length * 320 + 80);
   } else {
-    speakText(word.spoken || word.label, { rate: state.rate });
+    say();
   }
-  state.phrase = appendToPhrase(state.phrase, word.label);
-  renderPhrase();
+}
+
+function speakCustomWord(word) {
+  handleWordTap(word.label, word.spoken || word.label, word.contour);
+}
+
+function persistSpeech() {
+  state.speech = saveSpeechSettings(localStorage, SPEECH_KEY, state.speech);
+  setSpeechPrefs(state.speech);
+}
+
+function renderSpeechControls() {
+  const rateInput = document.getElementById("speech-rate");
+  const pitchInput = document.getElementById("speech-pitch");
+  rateInput.value = String(state.speech.rate);
+  pitchInput.value = String(state.speech.pitch);
+  document.getElementById("rate-readout").textContent = `${state.speech.rate.toFixed(2)}x`;
+  document.getElementById("pitch-readout").textContent = state.speech.pitch.toFixed(2);
+}
+
+function renderVoicePicker() {
+  const picker = document.getElementById("voice-picker");
+  const voices = listVoices();
+  picker.innerHTML = "";
+  const fallback = document.createElement("option");
+  fallback.value = "";
+  fallback.textContent = voices.length ? "System default voice" : "System default voice (no voices listed)";
+  picker.appendChild(fallback);
+  voices.forEach((voice) => {
+    const opt = document.createElement("option");
+    opt.value = voice.voiceURI;
+    opt.textContent = voice.lang ? `${voice.name} (${voice.lang})` : voice.name;
+    picker.appendChild(opt);
+  });
+  const known = voices.some((v) => v.voiceURI === state.speech.voiceURI);
+  picker.value = known ? state.speech.voiceURI : "";
+  picker.disabled = voices.length === 0;
+}
+
+function initSpeechControls() {
+  persistSpeech();
+  renderSpeechControls();
+  renderVoicePicker();
+  onVoicesChanged(renderVoicePicker);
+
+  document.getElementById("speech-rate").addEventListener("input", (ev) => {
+    state.speech = { ...state.speech, rate: Number(ev.target.value) };
+    persistSpeech();
+    renderSpeechControls();
+  });
+  document.getElementById("speech-pitch").addEventListener("input", (ev) => {
+    state.speech = { ...state.speech, pitch: Number(ev.target.value) };
+    persistSpeech();
+    renderSpeechControls();
+  });
+  document.getElementById("voice-picker").addEventListener("change", (ev) => {
+    state.speech = { ...state.speech, voiceURI: ev.target.value };
+    persistSpeech();
+  });
+  document.getElementById("btn-test-voice").addEventListener("click", () => {
+    speak("Hello, this is my voice.");
+  });
+}
+
+function renderSpeakMode() {
+  const build = state.speech.mode === "build";
+  const instantBtn = document.getElementById("btn-mode-instant");
+  const buildBtn = document.getElementById("btn-mode-build");
+  instantBtn.setAttribute("aria-pressed", String(!build));
+  buildBtn.setAttribute("aria-pressed", String(build));
+  instantBtn.classList.toggle("active", !build);
+  buildBtn.classList.toggle("active", build);
+  document.getElementById("echo-words").checked = state.speech.echoWords;
+  document.getElementById("echo-toggle-wrap").hidden = !build;
+  document.getElementById("strip-mode-note").textContent = build
+    ? "Build Phrase: tapped Core and Fringe words join the strip. Use Speak Strip to say it."
+    : "Instant Speak: each tapped word is spoken right away.";
+}
+
+function initSpeakMode() {
+  document.getElementById("btn-mode-instant").addEventListener("click", () => {
+    state.speech = { ...state.speech, mode: "instant" };
+    persistSpeech();
+    renderSpeakMode();
+  });
+  document.getElementById("btn-mode-build").addEventListener("click", () => {
+    state.speech = { ...state.speech, mode: "build" };
+    persistSpeech();
+    renderSpeakMode();
+  });
+  document.getElementById("echo-words").addEventListener("change", (ev) => {
+    state.speech = { ...state.speech, echoWords: Boolean(ev.target.checked) };
+    persistSpeech();
+  });
+  renderSpeakMode();
+}
+
+function persistPractice() {
+  state.practice = savePracticeProgress(localStorage, PRACTICE_KEY, state.practice);
+}
+
+function renderPracticeDecks() {
+  const wrap = document.getElementById("practice-deck-tabs");
+  wrap.innerHTML = "";
+  PRACTICE_DECKS.forEach((deck) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn deck-btn" + (deck.id === state.practiceDeck ? " active" : "");
+    btn.dataset.deck = deck.id;
+    btn.setAttribute("aria-pressed", String(deck.id === state.practiceDeck));
+    btn.textContent = deck.title;
+    btn.addEventListener("click", () => {
+      state.practiceDeck = deck.id;
+      renderPracticeDecks();
+      renderPracticeCards();
+    });
+    wrap.appendChild(btn);
+  });
+}
+
+function renderPracticeCards() {
+  const deck = PRACTICE_DECKS.find((d) => d.id === state.practiceDeck) || PRACTICE_DECKS[0];
+  document.getElementById("practice-deck-goal").textContent = deck.goal;
+  const wrap = document.getElementById("practice-cards");
+  wrap.innerHTML = "";
+  deck.cards.forEach((card) => {
+    const counts = state.practice.cards[card.id] || { practiced: 0, independent: 0 };
+    const article = document.createElement("article");
+    article.className = "card practice-card";
+    article.dataset.card = card.id;
+
+    const model = document.createElement("button");
+    model.type = "button";
+    model.className = "practice-model";
+    model.setAttribute("aria-label", "Hear model: " + card.model);
+    const cue = document.createElement("span");
+    cue.className = "practice-cue";
+    cue.textContent = card.cue;
+    const hint = document.createElement("span");
+    hint.className = "practice-hint";
+    hint.textContent = "Tap to hear the model";
+    model.append(cue, hint);
+    model.addEventListener("click", () => speak(card.model));
+
+    const tip = document.createElement("p");
+    tip.className = "practice-tip";
+    tip.textContent = card.tip;
+
+    const counter = document.createElement("div");
+    counter.className = "practice-counts";
+    [["practiced", "Practiced"], ["independent", "Independent"]].forEach(([kind, label]) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = kind === "independent" ? "btn btn-success" : "btn btn-accent";
+      btn.dataset.kind = kind;
+      btn.textContent = `${label}: ${counts[kind]}`;
+      btn.setAttribute("aria-label", `${label} count for ${card.cue}: ${counts[kind]}. Tap to add one.`);
+      btn.addEventListener("click", () => {
+        state.practice = bumpPractice(state.practice, card.id, kind);
+        persistPractice();
+        renderPracticeCards();
+        renderPracticeTotals();
+        const again = document.querySelector(`.practice-card[data-card="${card.id}"] [data-kind="${kind}"]`);
+        if (again) again.focus();
+      });
+      counter.appendChild(btn);
+    });
+
+    article.append(model, tip, counter);
+    wrap.appendChild(article);
+  });
+}
+
+function renderPracticeTotals() {
+  const totals = practiceTotals(state.practice);
+  document.getElementById("practice-totals").textContent =
+    `Practiced: ${totals.practiced} | Independent: ${totals.independent}`;
+}
+
+function initPractice() {
+  renderPracticeDecks();
+  renderPracticeCards();
+  renderPracticeTotals();
+  document.getElementById("btn-practice-export").addEventListener("click", () => {
+    downloadBlob(`echobridge-practice-${new Date().toISOString().slice(0, 10)}.json`, exportPracticeProgress(state.practice), "application/json");
+    showToast("Exported practice progress locally.");
+  });
+  document.getElementById("btn-practice-reset").addEventListener("click", () => {
+    if (!confirm("Reset all guided practice counts on this device?")) return;
+    state.practice = emptyPracticeProgress();
+    persistPractice();
+    renderPracticeCards();
+    renderPracticeTotals();
+    showToast("Practice progress reset.");
+  });
 }
 
 function renderFringe() {
@@ -738,7 +971,12 @@ function scanIsOnFringe() {
 function scanTargets() {
   const name = activePanelName();
   if (name === "fringe") return [...document.querySelectorAll("#fringe-grid .fringe-tile")];
-  if (name === "core") return [...document.querySelectorAll("#core-grid .core-tile")];
+  if (name === "core") {
+    return [
+      ...document.querySelectorAll("#core-grid .core-tile"),
+      ...document.querySelectorAll("#panel-core [data-scan='strip']"),
+    ];
+  }
   return [];
 }
 
@@ -935,6 +1173,7 @@ initFringe();
 initAmMt();
 initDttc();
 initLogControls();
+initPractice();
 initScanAndKeyboard();
 window.addEventListener("beforeprint", buildPrintBoard);
 registerServiceWorker();

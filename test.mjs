@@ -227,7 +227,7 @@ test("print stylesheet hides interactive chrome and lays out a landscape backup 
 
 test("service worker precaches every runtime file and every listed asset exists", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.match(sw, /echobridge-v2/);
+  assert.match(sw, /echobridge-v3/);
   const listed = [...sw.matchAll(/"(\.\/?[^"]*)"/g)].map((m) => m[1]);
   assert.ok(listed.length >= 8);
   for (const asset of listed) {
@@ -292,4 +292,156 @@ test("PRIVACY GATE: every project file stays free of personal, case, medical, da
   }
   const audio = fs.readFileSync(path.join(__dirname, "audio.js"), "utf8");
   assert.match(audio, /createAnalyser/);
+});
+
+import {
+  PRACTICE_DECKS,
+  STRIP_MAX_WORDS,
+  SPEECH_DEFAULTS,
+  appendStrip,
+  backspaceStrip,
+  stripLabels,
+  stripSpeech,
+  tapOutcome,
+  clampRate,
+  clampPitch,
+  scaledRate,
+  normalizeSpeechSettings,
+  loadSpeechSettings,
+  saveSpeechSettings,
+  bumpPractice,
+  practiceTotals,
+  loadPracticeProgress,
+  savePracticeProgress,
+  exportPracticeProgress,
+  emptyPracticeProgress,
+} from "./v2.js";
+
+test("sentence strip appends core and fringe words, speaks spoken phrases, and caps length", () => {
+  const before = coreSnapshot();
+  let strip = [];
+  strip = appendStrip(strip, { label: "I" });
+  strip = appendStrip(strip, { label: "Want" });
+  strip = appendStrip(strip, { label: "Garden", spoken: "Go to the garden" });
+  assert.deepEqual(stripLabels(strip), ["I", "Want", "Garden"]);
+  assert.equal(stripSpeech(strip), "I Want Go to the garden");
+  strip = appendStrip(strip, { label: "   " });
+  assert.equal(strip.length, 3);
+  strip = backspaceStrip(strip);
+  assert.deepEqual(stripLabels(strip), ["I", "Want"]);
+  assert.deepEqual(backspaceStrip([]), []);
+  let long = [];
+  for (let i = 1; i <= STRIP_MAX_WORDS + 2; i++) long = appendStrip(long, { label: "W" + i });
+  assert.equal(long.length, STRIP_MAX_WORDS);
+  assert.equal(long[0].label, "W3");
+  assert.equal(coreSnapshot(), before);
+});
+
+test("speak modes: Instant Speak says every word, Build Phrase appends with optional soft echo", () => {
+  assert.deepEqual(tapOutcome("instant", true), { append: true, speak: "full" });
+  assert.deepEqual(tapOutcome("instant", false), { append: true, speak: "full" });
+  assert.deepEqual(tapOutcome("build", true), { append: true, speak: "soft" });
+  assert.deepEqual(tapOutcome("build", false), { append: true, speak: "none" });
+  assert.equal(normalizeSpeechSettings({}).mode, "instant");
+  assert.equal(normalizeSpeechSettings({ mode: "loud" }).mode, "instant");
+});
+
+test("speech settings clamp rate 0.6 to 1.3 and pitch 0.8 to 1.2 and persist locally", () => {
+  assert.equal(SPEECH_DEFAULTS.rate, 0.95);
+  assert.equal(SPEECH_DEFAULTS.pitch, 1.0);
+  assert.equal(clampRate(0.1), 0.6);
+  assert.equal(clampRate(4), 1.3);
+  assert.equal(clampRate("nope"), 0.95);
+  assert.equal(clampPitch(0.2), 0.8);
+  assert.equal(clampPitch(3), 1.2);
+  assert.equal(clampPitch(undefined), 1.0);
+  assert.equal(scaledRate(0.95, 0.7), 0.66);
+  assert.equal(scaledRate(1.3, 1.2), 1.3);
+
+  const storage = memoryStorage();
+  const key = "echobridge_speech_v2";
+  assert.deepEqual(loadSpeechSettings(storage, key), { ...SPEECH_DEFAULTS });
+  const saved = saveSpeechSettings(storage, key, { voiceURI: "local-voice", rate: 1.25, pitch: 0.9, mode: "build", echoWords: false });
+  assert.deepEqual(saved, { voiceURI: "local-voice", rate: 1.25, pitch: 0.9, mode: "build", echoWords: false });
+  assert.deepEqual(loadSpeechSettings(storage, key), saved);
+  saveSpeechSettings(storage, key, { rate: 9, pitch: -1 });
+  const clamped = loadSpeechSettings(storage, key);
+  assert.equal(clamped.rate, 1.3);
+  assert.equal(clamped.pitch, 0.8);
+  storage.setItem(key, "{bad");
+  assert.deepEqual(loadSpeechSettings(storage, key), { ...SPEECH_DEFAULTS });
+});
+
+test("every speech call routes through the saved voice, rate, and pitch", () => {
+  const audio = fs.readFileSync(path.join(__dirname, "audio.js"), "utf8");
+  assert.match(audio, /speechSynthesis\.getVoices\(\)/);
+  assert.match(audio, /utter\.voice = match/);
+  assert.match(audio, /speechPrefs\.rate/);
+  assert.match(audio, /speechPrefs\.pitch/);
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  const direct = [...app.matchAll(/speakText\(/g)].length;
+  assert.equal(direct, 1, "app.js should call speakText only through the speak() wrapper");
+  assert.match(app, /setSpeechPrefs\(state\.speech\)/);
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  for (const id of ["voice-picker", "speech-pitch", "btn-test-voice", "btn-repeat-last", "btn-mode-instant", "btn-mode-build"]) {
+    assert.match(html, new RegExp('id="' + id + '"'), "Missing " + id);
+  }
+  assert.match(html, /id="speech-rate" type="range" min="0.6" max="1.3"/);
+  assert.match(html, /Speak Strip/);
+});
+
+test("guided practice has 4 generic decks with model, cue, tip, and local counters", () => {
+  assert.equal(PRACTICE_DECKS.length, 4);
+  assert.deepEqual(PRACTICE_DECKS.map((d) => d.title), [
+    "1. Requesting (Mands)",
+    "2. Sound Imitation (Echoics)",
+    "3. Naming (Tacts)",
+    "4. Turn-Taking & Responses",
+  ]);
+  const ids = new Set();
+  for (const deck of PRACTICE_DECKS) {
+    assert.ok(deck.cards.length >= 4, deck.id);
+    for (const card of deck.cards) {
+      assert.ok(card.cue && card.model && card.tip, card.id);
+      assert.equal(ids.has(card.id), false);
+      ids.add(card.id);
+    }
+  }
+  let progress = emptyPracticeProgress();
+  progress = bumpPractice(progress, "mand-more", "practiced");
+  progress = bumpPractice(progress, "mand-more", "practiced");
+  progress = bumpPractice(progress, "mand-more", "independent");
+  assert.deepEqual(progress.cards["mand-more"], { practiced: 2, independent: 1 });
+  assert.deepEqual(practiceTotals(progress), { practiced: 2, independent: 1 });
+  assert.throws(() => bumpPractice(progress, "missing", "practiced"), /Unknown practice card/);
+  assert.throws(() => bumpPractice(progress, "mand-more", "other"), /Unknown practice count/);
+
+  const storage = memoryStorage();
+  const key = "echobridge_practice_v2";
+  savePracticeProgress(storage, key, progress);
+  assert.deepEqual(loadPracticeProgress(storage, key).cards["mand-more"], { practiced: 2, independent: 1 });
+  const exported = JSON.parse(exportPracticeProgress(progress, "2026-01-01T00:00:00.000Z"));
+  assert.equal(exported.kind, "guided-practice-progress");
+  assert.equal(exported.cards["mand-more"].practiced, 2);
+  storage.setItem(key, "{bad");
+  assert.deepEqual(loadPracticeProgress(storage, key), emptyPracticeProgress());
+  storage.setItem(key, JSON.stringify({ cards: { "mand-more": { practiced: -4, independent: "x" }, bogus: { practiced: 3 } } }));
+  assert.deepEqual(loadPracticeProgress(storage, key), emptyPracticeProgress());
+
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.match(html, /id="panel-practice"/);
+  assert.match(html, /id="btn-practice-export"/);
+  assert.match(html, /id="btn-practice-reset"/);
+});
+
+test("sentence strip controls join the core 1-switch scan order and the core grid stays 6 columns on wide screens", () => {
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.match(app, /#panel-core \[data-scan='strip'\]/);
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.equal([...html.matchAll(/data-scan="strip"/g)].length, 7);
+  const stripAt = html.indexOf('class="sentence-strip"');
+  const gridAt = html.indexOf('id="core-grid"');
+  assert.ok(stripAt > 0 && stripAt < gridAt, "Sentence strip must sit above the core grid");
+  const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
+  assert.match(css, /grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/);
 });

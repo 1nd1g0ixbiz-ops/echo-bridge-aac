@@ -52,8 +52,43 @@ export function playAmMtTone(pitch = "H", durationSec = 0.42) {
   harmonic.stop(now + durationSec + 0.02);
 }
 
-// Play a calm Web Speech synthesis model with configurable rate
-export function speakText(text, { rate = 0.85, pitch = 1.0, onEnd = null } = {}) {
+// Saved speech settings applied to every spoken model (voice, rate, pitch).
+let speechPrefs = { voiceURI: "", rate: 0.95, pitch: 1.0 };
+
+export function setSpeechPrefs({ voiceURI, rate, pitch } = {}) {
+  if (typeof voiceURI === "string") speechPrefs.voiceURI = voiceURI;
+  const r = Number(rate);
+  if (Number.isFinite(r)) speechPrefs.rate = Math.max(0.6, Math.min(1.3, r));
+  const p = Number(pitch);
+  if (Number.isFinite(p)) speechPrefs.pitch = Math.max(0.8, Math.min(1.2, p));
+  return { ...speechPrefs };
+}
+
+export function getSpeechPrefs() {
+  return { ...speechPrefs };
+}
+
+// Local device voices only. Returns an empty list when speech or voices are unavailable.
+export function listVoices() {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return [];
+  try {
+    return (window.speechSynthesis.getVoices() || []).filter((v) => v && v.voiceURI);
+  } catch {
+    return [];
+  }
+}
+
+export function onVoicesChanged(handler) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.addEventListener("voiceschanged", handler);
+  } catch {
+    window.speechSynthesis.onvoiceschanged = handler;
+  }
+}
+
+// Play a calm Web Speech synthesis model using the saved voice, rate, and pitch unless overridden.
+export function speakText(text, { rate = null, pitch = null, volume = 0.95, onEnd = null } = {}) {
   const clean = String(text || "").trim();
   if (!clean) return;
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -63,9 +98,19 @@ export function speakText(text, { rate = 0.85, pitch = 1.0, onEnd = null } = {})
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(clean);
-    utter.rate = Math.max(0.55, Math.min(1.2, Number(rate) || 0.85));
-    utter.pitch = Math.max(0.8, Math.min(1.2, Number(pitch) || 1.0));
-    utter.volume = 0.95;
+    const useRate = rate === null || rate === undefined ? speechPrefs.rate : Number(rate);
+    const usePitch = pitch === null || pitch === undefined ? speechPrefs.pitch : Number(pitch);
+    utter.rate = Math.max(0.6, Math.min(1.3, Number.isFinite(useRate) ? useRate : speechPrefs.rate));
+    utter.pitch = Math.max(0.8, Math.min(1.2, Number.isFinite(usePitch) ? usePitch : speechPrefs.pitch));
+    const vol = Number(volume);
+    utter.volume = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.95));
+    if (speechPrefs.voiceURI) {
+      const match = listVoices().find((v) => v.voiceURI === speechPrefs.voiceURI);
+      if (match) {
+        utter.voice = match;
+        if (match.lang) utter.lang = match.lang;
+      }
+    }
     if (onEnd) {
       utter.onend = () => onEnd();
       utter.onerror = () => onEnd();

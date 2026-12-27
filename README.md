@@ -13,6 +13,9 @@ Zero cloud servers. Zero accounts. Zero analytics. Zero audio recording. Session
 5. High-contrast theme and reduced-motion toggle, saved locally.
 6. AMMT two-pitch rhythm pad and a three-stage echo bridge, with an optional in-memory microphone level meter. No audio is recorded or stored.
 7. Local readiness log with CSV and JSON export.
+8. Sentence strip with two speak modes. Instant Speak (default) says each tapped word right away. Build Phrase adds tapped Core and Fringe words to the strip, with an optional soft echo of each word, plus Speak Strip, Backspace, Clear, and Repeat Last. The strip controls join the 1-switch scan order on the Core tab and are keyboard reachable.
+9. Voice and speech controls. A local device voice picker, a speech rate slider (0.6x to 1.3x, default 0.95x), a pitch slider (0.8 to 1.2, default 1.0), and a Test Voice button. Choices are saved in local browser storage and apply to every spoken model.
+10. Caregiver Guided Practice tab with four generic decks: Requesting (Mands), Sound Imitation (Echoics), Naming (Tacts), and Turn-Taking & Responses. Each card has a tap-to-model prompt, a visual cue, and a caregiver tip, plus local-only Practiced and Independent counters with JSON export and Reset Progress.
 
 Evidence notes used in the design: motor-plan AAC support for speech (PMID 16671842, PMID 18663107, PMID 24839882), auditory-motor mapping (PMID 21980480, PMID 27829034), and dynamic temporal and tactile cueing (PMID 31846588).
 
@@ -28,7 +31,7 @@ python3 -m http.server 8080
 
 ```bash
 node --check app.js
-node test.mjs
+node --test
 ```
 
 ## Privacy and Clinical Notice
