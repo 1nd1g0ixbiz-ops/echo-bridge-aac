@@ -42,6 +42,7 @@
       <button id="theme-toggle" class="btn btn-ghost" type="button">Light Mode</button>
       <button id="contrast-toggle" class="btn btn-ghost" type="button" aria-pressed="false">High Contrast</button>
       <button id="motion-toggle" class="btn btn-ghost" type="button" aria-pressed="false">Reduce Motion</button>
+      <button id="calm-toggle" class="btn btn-ghost" type="button" aria-pressed="false">Calm Mode</button>
       <button id="btn-print-board" class="btn btn-ghost" type="button">Print Backup Board</button>
     </div>
   </header>
@@ -333,6 +334,35 @@
         <p id="practice-deck-goal" class="helper-note"></p>
       </div>
       <div id="practice-cards" class="practice-cards" aria-live="polite"></div>
+
+      <div class="card caregiver-settings" id="caregiver-settings">
+        <h2>Caregiver Settings</h2>
+        <p class="helper-note">
+          Touch dwell asks for a short hold before a Core or Fringe tile activates, which helps avoid accidental brush taps.
+          Keyboard and switch selections stay instant. Backups stay on this device.
+        </p>
+        <div class="caregiver-row">
+          <label class="control-pill" for="dwell-select">
+            <span>Touch dwell</span>
+            <select id="dwell-select" aria-label="Touch dwell delay">
+              <option value="0" selected>0 ms (Instant)</option>
+              <option value="200">200 ms</option>
+              <option value="400">400 ms</option>
+              <option value="700">700 ms</option>
+            </select>
+          </label>
+          <span id="dwell-note" class="micro-note" aria-live="polite">Instant: tiles activate on tap.</span>
+        </div>
+        <div class="export-actions">
+          <button id="btn-backup-export" class="btn btn-primary" type="button">Export Backup (JSON)</button>
+          <label class="btn btn-ghost file-btn">
+            Import Backup (JSON)
+            <input id="file-backup-import" type="file" accept="application/json,.json" hidden />
+          </label>
+          <button id="btn-print-summary" class="btn btn-ghost" type="button">Print Practice Summary</button>
+        </div>
+        <p id="backup-status" class="micro-note backup-status" role="status" aria-live="polite"></p>
+      </div>
     </section>
   </main>
 

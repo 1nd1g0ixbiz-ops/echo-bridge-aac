@@ -227,7 +227,7 @@ test("print stylesheet hides interactive chrome and lays out a landscape backup 
 
 test("service worker precaches every runtime file and every listed asset exists", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.match(sw, /echobridge-v3/);
+  assert.match(sw, /echobridge-v4/);
   const listed = [...sw.matchAll(/"(\.\/?[^"]*)"/g)].map((m) => m[1]);
   assert.ok(listed.length >= 8);
   for (const asset of listed) {
@@ -444,4 +444,182 @@ test("sentence strip controls join the core 1-switch scan order and the core gri
   assert.ok(stripAt > 0 && stripAt < gridAt, "Sentence strip must sit above the core grid");
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
   assert.match(css, /grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/);
+});
+
+import {
+  ACCESS_KEY,
+  DWELL_OPTIONS_MS,
+  normalizeCalm,
+  normalizeDwellMs,
+  normalizeAccessSettings,
+  loadAccessSettings,
+  saveAccessSettings,
+  dwellApplies,
+  exportBackup,
+  parseBackup,
+  buildPracticeSummary,
+  BACKUP_MAX_CHARS,
+} from "./v3.js";
+
+function sampleSnapshot() {
+  return {
+    customWords: addCustomWord(defaultCustomPack(), { label: "Swing", icon: "S", spoken: "Swing", color: "things", contour: "high-low" }),
+    practice: bumpPractice(bumpPractice(emptyPracticeProgress(), "mand-more", "practiced"), "tact-ball", "independent"),
+    speech: { voiceURI: "local-voice", rate: 0.8, pitch: 1.1, mode: "build", echoWords: false },
+    calm: true,
+    dwellMs: 400,
+  };
+}
+
+test("calm mode defaults off, persists locally, and falls back safely on corrupt storage", () => {
+  assert.equal(normalizeCalm(true), true);
+  assert.equal(normalizeCalm("true"), false);
+  assert.equal(normalizeCalm(undefined), false);
+  assert.deepEqual(normalizeAccessSettings(null), { calm: false, dwellMs: 0 });
+  const storage = memoryStorage();
+  assert.deepEqual(loadAccessSettings(storage, ACCESS_KEY), { calm: false, dwellMs: 0 });
+  saveAccessSettings(storage, ACCESS_KEY, { calm: true, dwellMs: 200 });
+  assert.deepEqual(loadAccessSettings(storage, ACCESS_KEY), { calm: true, dwellMs: 200 });
+  storage.setItem(ACCESS_KEY, "{bad");
+  assert.deepEqual(loadAccessSettings(storage, ACCESS_KEY), { calm: false, dwellMs: 0 });
+
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.match(html, /id="calm-toggle"/);
+  const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
+  assert.match(css, /:root\[data-calm="on"\]/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\*, \*::before, \*::after/);
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.match(app, /setAttribute\("data-calm"/);
+});
+
+test("dwell delay accepts only 0, 200, 400, 700 ms and defaults to instant", () => {
+  assert.deepEqual([...DWELL_OPTIONS_MS], [0, 200, 400, 700]);
+  for (const ms of DWELL_OPTIONS_MS) {
+    assert.equal(normalizeDwellMs(ms), ms);
+    assert.equal(normalizeDwellMs(String(ms)), ms);
+  }
+  for (const bad of [100, -200, 701, "abc", "", null, undefined, NaN, {}, 400.5]) {
+    assert.equal(normalizeDwellMs(bad), 0, "Bad dwell should fall back to instant: " + String(bad));
+  }
+  assert.equal(dwellApplies(0, 1), false);
+  assert.equal(dwellApplies(400, 1), true);
+  assert.equal(dwellApplies(400, 0), false, "Keyboard and switch activations stay instant");
+  assert.equal(dwellApplies(700, undefined), false);
+
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const select = html.slice(html.indexOf('id="dwell-select"'), html.indexOf("</select>", html.indexOf('id="dwell-select"')));
+  for (const ms of DWELL_OPTIONS_MS) assert.match(select, new RegExp('value="' + ms + '"'));
+  assert.match(select, /value="0" selected/);
+  const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
+  assert.match(css, /\.dwell-holding::after/);
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.equal([...app.matchAll(/bindDwellTile\(btn, \(\) =>/g)].length, 2, "Core and Fringe tiles use dwell");
+});
+
+test("settings backup exports a versioned file and restores it exactly", () => {
+  const snap = sampleSnapshot();
+  const text = exportBackup(snap, "2026-01-01T00:00:00.000Z");
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.app, "EchoBridge");
+  assert.equal(parsed.kind, "settings-backup");
+  assert.equal(parsed.version, 3);
+  assert.equal(parsed.exportedAt, "2026-01-01T00:00:00.000Z");
+  const restored = parseBackup(text);
+  assert.deepEqual(restored.customWords.map((w) => w.label), snap.customWords.map((w) => w.label));
+  assert.deepEqual(restored.practice.cards, snap.practice.cards);
+  assert.deepEqual(restored.speech, snap.speech);
+  assert.equal(restored.calm, true);
+  assert.equal(restored.dwellMs, 400);
+  const empty = parseBackup(exportBackup({ customWords: [], practice: emptyPracticeProgress(), speech: {}, calm: false, dwellMs: 0 }));
+  assert.equal(empty.customWords.length, 0);
+  assert.deepEqual(empty.practice.cards, {});
+});
+
+test("settings backup import rejects malformed and out-of-boundary payloads with clear messages", () => {
+  const good = JSON.parse(exportBackup(sampleSnapshot()));
+  const mutate = (fn) => { const copy = JSON.parse(JSON.stringify(good)); fn(copy); return JSON.stringify(copy); };
+  assert.throws(() => parseBackup("{"), /not valid JSON/);
+  assert.throws(() => parseBackup(""), /not valid JSON/);
+  assert.throws(() => parseBackup(null), /JSON text/);
+  assert.throws(() => parseBackup("[]"), /JSON object/);
+  assert.throws(() => parseBackup("null"), /JSON object/);
+  assert.throws(() => parseBackup(mutate((b) => { b.kind = "custom-word-pack"; })), /not an EchoBridge settings backup/);
+  assert.throws(() => parseBackup(mutate((b) => { b.app = "Other"; })), /not an EchoBridge settings backup/);
+  assert.throws(() => parseBackup(mutate((b) => { b.version = 2; })), /version/);
+  assert.throws(() => parseBackup(mutate((b) => { b.version = "3"; })), /version/);
+  assert.throws(() => parseBackup(mutate((b) => { b.calm = "yes"; })), /calm/);
+  assert.throws(() => parseBackup(mutate((b) => { delete b.calm; })), /calm/);
+  assert.throws(() => parseBackup(mutate((b) => { b.dwellMs = 300; })), /dwell/);
+  assert.throws(() => parseBackup(mutate((b) => { b.dwellMs = "400"; })), /dwell/);
+  assert.throws(() => parseBackup(mutate((b) => { delete b.customWords; })), /custom words/);
+  assert.throws(() => parseBackup(mutate((b) => { b.customWords = [{ label: "" }]; })), /custom words/);
+  assert.throws(() => parseBackup(mutate((b) => { b.customWords = ["Swing"]; })), /custom words/);
+  assert.throws(() => parseBackup(mutate((b) => { b.customWords = Array.from({ length: 121 }, (_, i) => ({ label: "W" + i })); })), /custom words/);
+  assert.throws(() => parseBackup(mutate((b) => { delete b.practice; })), /practice/);
+  assert.throws(() => parseBackup(mutate((b) => { b.practice.cards["mand-more"] = { practiced: -1, independent: 0 }; })), /counters/);
+  assert.throws(() => parseBackup(mutate((b) => { b.practice.cards["mand-more"] = { practiced: 1.5, independent: 0 }; })), /counters/);
+  assert.throws(() => parseBackup(mutate((b) => { b.practice.cards["mand-more"] = { practiced: 100001, independent: 0 }; })), /counters/);
+  assert.throws(() => parseBackup(mutate((b) => { b.practice.cards["unknown-card"] = { practiced: 1, independent: 0 }; })), /unknown practice card/);
+  assert.throws(() => parseBackup(mutate((b) => { delete b.speech; })), /speech/);
+  assert.throws(() => parseBackup(mutate((b) => { b.speech.rate = 2; })), /rate/);
+  assert.throws(() => parseBackup(mutate((b) => { b.speech.rate = "0.9"; })), /rate/);
+  assert.throws(() => parseBackup(mutate((b) => { b.speech.pitch = 0.5; })), /pitch/);
+  assert.throws(() => parseBackup(mutate((b) => { b.speech.mode = "other"; })), /speak mode/);
+  assert.throws(() => parseBackup(mutate((b) => { b.speech.echoWords = 1; })), /echo/);
+  assert.throws(() => parseBackup(mutate((b) => { b.speech.voiceURI = 5; })), /voice/);
+  const big = JSON.stringify(good) + " ".repeat(BACKUP_MAX_CHARS);
+  assert.throws(() => parseBackup(big), /too large/);
+  const boundary = mutate((b) => {
+    b.dwellMs = 700;
+    b.speech.rate = 1.3;
+    b.speech.pitch = 0.8;
+    b.practice.cards["mand-more"] = { practiced: 100000, independent: 0 };
+  });
+  const ok = parseBackup(boundary);
+  assert.equal(ok.dwellMs, 700);
+  assert.equal(ok.practice.cards["mand-more"].practiced, 100000);
+
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.match(html, /id="btn-backup-export"/);
+  assert.match(html, /id="file-backup-import"/);
+  assert.match(html, /id="backup-status"/);
+  assert.match(html, /id="caregiver-settings"/);
+});
+
+test("practice summary lists deck counts, custom word count, settings, and date without personal details", () => {
+  const snap = sampleSnapshot();
+  const summary = buildPracticeSummary(snap, new Date(2026, 0, 5));
+  assert.equal(summary.title, "EchoBridge Practice Summary");
+  assert.equal(summary.date, "2026-01-05");
+  assert.equal(summary.decks.length, 4);
+  const mands = summary.decks.find((d) => d.id === "mands");
+  assert.equal(mands.practiced, 1);
+  assert.equal(mands.cardsStarted, 1);
+  assert.equal(mands.cardCount, 5);
+  assert.deepEqual(summary.totals, { practiced: 1, independent: 1 });
+  assert.equal(summary.customWordCount, snap.customWords.length);
+  const settings = Object.fromEntries(summary.settings);
+  assert.equal(settings["Speak mode"], "Build Phrase");
+  assert.equal(settings["Touch dwell delay"], "400 ms");
+  assert.equal(settings["Calm mode"], "On");
+  assert.equal(settings["Speech rate"], "0.80x");
+  const defaults = buildPracticeSummary({}, new Date(2026, 11, 27));
+  assert.equal(Object.fromEntries(defaults.settings)["Touch dwell delay"], "0 ms (Instant)");
+  assert.equal(defaults.customWordCount, 0);
+
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.match(html, /id="btn-print-summary"/);
+  const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
+  assert.match(css, /body\[data-print="summary"\]/);
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.match(app, /function buildPrintSummary/);
+});
+
+test("v3 service worker cache is echobridge-v4 and precaches v3.js", () => {
+  const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
+  assert.match(sw, /echobridge-v4/);
+  assert.doesNotMatch(sw, /echobridge-v3/);
+  assert.match(sw, /"\.\/v3\.js"/);
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.doesNotMatch(html, /<script[^>]+src="(?!\.\/)/);
 });

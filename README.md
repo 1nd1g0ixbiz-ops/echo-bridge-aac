@@ -17,6 +17,11 @@ Zero cloud servers. Zero accounts. Zero analytics. Zero audio recording. Session
 9. Voice and speech controls. A local device voice picker, a speech rate slider (0.6x to 1.3x, default 0.95x), a pitch slider (0.8 to 1.2, default 1.0), and a Test Voice button. Choices are saved in local browser storage and apply to every spoken model.
 10. Caregiver Guided Practice tab with four generic decks: Requesting (Mands), Sound Imitation (Echoics), Naming (Tacts), and Turn-Taking & Responses. Each card has a tap-to-model prompt, a visual cue, and a caregiver tip, plus local-only Practiced and Independent counters with JSON export and Reset Progress.
 
+11. Calm / Low-Sensory Mode. A 1-tap Calm Mode button in the top bar switches to a muted, low-glare palette, removes animations and transitions, and calms the visual chrome. The choice is saved in local browser storage. The system prefers-reduced-motion setting is also respected.
+12. Configurable touch dwell. Caregiver Settings on the Guided Practice tab offers a hold-to-activate delay of 0 ms (Instant, default), 200 ms, 400 ms, or 700 ms for Core and Fringe tiles. A subtle ring shows while a tile is held, and releasing early cancels the tap. Keyboard and switch selections stay instant.
+13. Local-only settings backup. Caregiver Settings can export a versioned JSON backup with custom Fringe words, Guided Practice counters, speech settings, Calm Mode, and the dwell delay, and import it back. Imports are validated strictly for format, size, types, and ranges, and a rejected file changes nothing and shows a clear status message.
+14. Print Practice Summary. Caregiver Settings prints a 1-page summary of deck progress counts, the custom Fringe word count, current speech and dwell settings, and the date. It contains no names or personal details.
+
 Evidence notes used in the design: motor-plan AAC support for speech (PMID 16671842, PMID 18663107, PMID 24839882), auditory-motor mapping (PMID 21980480, PMID 27829034), and dynamic temporal and tactile cueing (PMID 31846588).
 
 ## Quick Start

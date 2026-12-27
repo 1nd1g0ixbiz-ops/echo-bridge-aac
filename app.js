@@ -50,6 +50,16 @@ import {
   exportPracticeProgress,
   emptyPracticeProgress,
 } from "./v2.js";
+import {
+  loadAccessSettings,
+  saveAccessSettings,
+  normalizeDwellMs,
+  dwellApplies,
+  exportBackup,
+  parseBackup,
+  buildPracticeSummary,
+  BACKUP_MAX_CHARS,
+} from "./v3.js";
 import { setSpeechPrefs, listVoices, onVoicesChanged } from "./audio.js";
 
 const STORAGE_KEY = "echobridge_local_logs_v1";
@@ -57,6 +67,7 @@ const CUSTOM_KEY = "echobridge_custom_words_v1";
 const PREFS_KEY = "echobridge_prefs_v1";
 const SPEECH_KEY = "echobridge_speech_v2";
 const PRACTICE_KEY = "echobridge_practice_v2";
+const ACCESS_KEY = "echobridge_access_v3";
 const SOFT_ECHO_VOLUME = 0.35;
 
 const state = {
@@ -73,6 +84,7 @@ const state = {
   logs: loadLogs(),
   customWords: loadCustomPack(localStorage, CUSTOM_KEY),
   prefs: loadPrefs(),
+  access: loadAccessSettings(localStorage, ACCESS_KEY),
   editingCustomId: null,
   scan: createScanState({ count: 24, intervalMs: 1800 }),
   scanTimer: null,
@@ -140,6 +152,22 @@ function applyPrefs() {
   }
   const intervalSel = document.getElementById("scan-interval");
   if (intervalSel) intervalSel.value = String(state.prefs.scanIntervalMs);
+  root.setAttribute("data-calm", state.access.calm ? "on" : "off");
+  const calmBtn = document.getElementById("calm-toggle");
+  if (calmBtn) {
+    calmBtn.setAttribute("aria-pressed", String(state.access.calm));
+    calmBtn.textContent = state.access.calm ? "Calm Mode On" : "Calm Mode";
+  }
+}
+
+function persistAccess() {
+  state.access = saveAccessSettings(localStorage, ACCESS_KEY, state.access);
+}
+
+function setCalm(on) {
+  state.access = { ...state.access, calm: Boolean(on) };
+  persistAccess();
+  applyPrefs();
 }
 
 function persistCustomWords() {
@@ -211,8 +239,13 @@ function initTopbar() {
     applyPrefs();
   });
   document.getElementById("btn-print-board").addEventListener("click", () => {
+    printKind = "board";
     buildPrintBoard();
     window.print();
+  });
+  document.getElementById("calm-toggle").addEventListener("click", () => {
+    setCalm(!state.access.calm);
+    showToast(state.access.calm ? "Calm mode on. Muted colours, no motion." : "Calm mode off.");
   });
 }
 
@@ -268,7 +301,7 @@ function initCoreGrid() {
     btn.setAttribute("aria-label", word.label);
     btn.tabIndex = word.row === 0 && word.col === 0 ? 0 : -1;
     btn.innerHTML = `<span>${word.label}</span><span class="tile-cat">${word.cat}</span>`;
-    btn.addEventListener("click", () => {
+    bindDwellTile(btn, () => {
       btn.classList.add("pressed");
       setTimeout(() => btn.classList.remove("pressed"), 140);
       handleWordTap(word.label, word.label);
@@ -814,6 +847,221 @@ function initPractice() {
   });
 }
 
+// Touch dwell: with a delay set, a pointer tap must be held on the tile for the delay before it activates.
+// Early release, sliding off, or cancellation drops the tap. Keyboard and switch activations stay instant.
+function bindDwellTile(btn, activate) {
+  let timer = null;
+  let armed = false;
+  let completed = false;
+  let startX = 0;
+  let startY = 0;
+
+  const stopTimer = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    btn.classList.remove("dwell-holding");
+  };
+
+  btn.addEventListener("pointerdown", (ev) => {
+    if (state.access.dwellMs <= 0) return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    stopTimer();
+    armed = true;
+    completed = false;
+    startX = ev.clientX;
+    startY = ev.clientY;
+    btn.classList.add("dwell-holding");
+    const delay = state.access.dwellMs;
+    timer = setTimeout(() => {
+      timer = null;
+      completed = true;
+      armed = false;
+      btn.classList.remove("dwell-holding");
+      activate();
+    }, delay);
+  });
+
+  btn.addEventListener("pointermove", (ev) => {
+    if (!armed) return;
+    if (Math.abs(ev.clientX - startX) > 12 || Math.abs(ev.clientY - startY) > 12) {
+      armed = false;
+      stopTimer();
+    }
+  });
+
+  const cancelHold = () => {
+    if (armed) {
+      armed = false;
+      stopTimer();
+    }
+  };
+  btn.addEventListener("pointerup", cancelHold);
+  btn.addEventListener("pointercancel", cancelHold);
+  btn.addEventListener("pointerleave", cancelHold);
+
+  btn.addEventListener("click", (ev) => {
+    if (dwellApplies(state.access.dwellMs, ev.detail) && !scanSelecting) {
+      // Pointer click: activation already happened when the hold completed, or the hold was released early.
+      completed = false;
+      return;
+    }
+    activate();
+  });
+}
+
+function renderDwellControl() {
+  const sel = document.getElementById("dwell-select");
+  if (sel) sel.value = String(state.access.dwellMs);
+  const note = document.getElementById("dwell-note");
+  if (note) {
+    note.textContent = state.access.dwellMs === 0
+      ? "Instant: tiles activate on tap."
+      : "Hold a tile for " + state.access.dwellMs + " ms to activate it. Early release cancels the tap.";
+  }
+}
+
+function setBackupStatus(message, kind) {
+  const el = document.getElementById("backup-status");
+  if (!el) return;
+  el.textContent = message;
+  el.dataset.state = kind || "";
+}
+
+function refreshAfterRestore() {
+  setSpeechPrefs(state.speech);
+  applyPrefs();
+  renderSpeechControls();
+  renderVoicePicker();
+  renderSpeakMode();
+  renderDwellControl();
+  renderFringe();
+  renderPracticeCards();
+  renderPracticeTotals();
+}
+
+function initCaregiverSettings() {
+  renderDwellControl();
+  document.getElementById("dwell-select").addEventListener("change", (ev) => {
+    state.access = { ...state.access, dwellMs: normalizeDwellMs(ev.target.value) };
+    persistAccess();
+    renderDwellControl();
+  });
+
+  document.getElementById("btn-backup-export").addEventListener("click", () => {
+    const payload = exportBackup({
+      customWords: state.customWords,
+      practice: state.practice,
+      speech: state.speech,
+      calm: state.access.calm,
+      dwellMs: state.access.dwellMs,
+    });
+    downloadBlob("echobridge-settings-backup-" + new Date().toISOString().slice(0, 10) + ".json", payload, "application/json");
+    setBackupStatus("Backup exported locally.", "ok");
+    showToast("Exported settings backup locally.");
+  });
+
+  document.getElementById("file-backup-import").addEventListener("change", async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    if (!file) return;
+    try {
+      if (file.size > BACKUP_MAX_CHARS) throw new Error("Backup file is too large (limit 512 KB).");
+      const restored = parseBackup(await file.text());
+      state.customWords = restored.customWords;
+      persistCustomWords();
+      state.practice = restored.practice;
+      persistPractice();
+      state.speech = restored.speech;
+      persistSpeech();
+      state.access = { calm: restored.calm, dwellMs: restored.dwellMs };
+      persistAccess();
+      refreshAfterRestore();
+      setBackupStatus("Backup restored locally. Custom words, practice counts, speech, calm mode, and dwell delay updated.", "ok");
+      showToast("Restored settings backup locally.");
+    } catch (err) {
+      setBackupStatus("Import rejected. " + ((err && err.message) || "Backup could not be read.") + " Nothing was changed.", "error");
+    }
+  });
+
+  document.getElementById("btn-print-summary").addEventListener("click", () => {
+    printKind = "summary";
+    buildPrintSummary();
+    window.print();
+  });
+}
+
+function summaryTable(headers, rows) {
+  const table = document.createElement("table");
+  table.className = "print-summary-table";
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  headers.forEach((text, i) => {
+    const th = document.createElement("th");
+    th.textContent = text;
+    if (i > 0 && headers.length > 2) th.className = "num";
+    hr.appendChild(th);
+  });
+  thead.appendChild(hr);
+  const tbody = document.createElement("tbody");
+  rows.forEach((cells) => {
+    const tr = document.createElement("tr");
+    cells.forEach((value, i) => {
+      const td = document.createElement("td");
+      td.textContent = String(value);
+      if (i > 0 && cells.length > 2) td.className = "num";
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  table.append(thead, tbody);
+  return table;
+}
+
+function buildPrintSummary() {
+  const root = document.getElementById("print-board");
+  root.innerHTML = "";
+  document.body.dataset.print = "summary";
+  const summary = buildPracticeSummary({
+    practice: state.practice,
+    customWords: state.customWords,
+    speech: state.speech,
+    calm: state.access.calm,
+    dwellMs: state.access.dwellMs,
+  });
+  const page = document.createElement("section");
+  page.className = "print-page print-summary-page";
+  const h1 = document.createElement("h1");
+  h1.className = "print-title";
+  h1.textContent = summary.title;
+  const sub = document.createElement("p");
+  sub.className = "print-sub";
+  sub.textContent = "Date: " + summary.date + ". Local practice counts and settings only.";
+  const deckHeading = document.createElement("h2");
+  deckHeading.className = "print-summary-heading";
+  deckHeading.textContent = "Guided Practice Deck Progress";
+  const deckRows = summary.decks.map((d) => [d.title, d.cardsStarted + " of " + d.cardCount, d.practiced, d.independent]);
+  deckRows.push(["Total", "", summary.totals.practiced, summary.totals.independent]);
+  const settingsHeading = document.createElement("h2");
+  settingsHeading.className = "print-summary-heading";
+  settingsHeading.textContent = "Current Settings";
+  const settingsRows = [["Custom Fringe words", summary.customWordCount], ...summary.settings];
+  const foot = document.createElement("p");
+  foot.className = "print-summary-foot";
+  foot.textContent = "Generated on this device by EchoBridge. Contains no names or personal details.";
+  page.append(
+    h1,
+    sub,
+    deckHeading,
+    summaryTable(["Deck", "Cards started", "Practiced", "Independent"], deckRows),
+    settingsHeading,
+    summaryTable(["Item", "Value"], settingsRows),
+    foot
+  );
+  root.appendChild(page);
+}
+
 function renderFringe() {
   const grid = document.getElementById("fringe-grid");
   const empty = document.getElementById("fringe-empty");
@@ -846,7 +1094,7 @@ function renderFringe() {
       contour.textContent = word.contour;
       btn.appendChild(contour);
     }
-    btn.addEventListener("click", () => speakCustomWord(word));
+    bindDwellTile(btn, () => speakCustomWord(word));
     grid.appendChild(btn);
 
     const li = document.createElement("li");
@@ -1103,9 +1351,12 @@ function initScanAndKeyboard() {
   });
 }
 
+let printKind = "board";
+
 function buildPrintBoard() {
   const root = document.getElementById("print-board");
   root.innerHTML = "";
+  document.body.dataset.print = "board";
 
   const page1 = document.createElement("section");
   page1.className = "print-page";
@@ -1174,7 +1425,14 @@ initAmMt();
 initDttc();
 initLogControls();
 initPractice();
+initCaregiverSettings();
 initScanAndKeyboard();
-window.addEventListener("beforeprint", buildPrintBoard);
+window.addEventListener("beforeprint", () => {
+  if (printKind === "summary") buildPrintSummary();
+  else buildPrintBoard();
+});
+window.addEventListener("afterprint", () => {
+  printKind = "board";
+});
 registerServiceWorker();
 
